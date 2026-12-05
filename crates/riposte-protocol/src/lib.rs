@@ -1,0 +1,66 @@
+//! The WebSocket contract between clients and the authoritative server.
+//!
+//! These enums are the canonical message schema. TypeScript bindings are
+//! generated from them (see `docs/adr/0001`) so client and server cannot drift.
+
+use riposte_core::state::{GameState, Score};
+use serde::{Deserialize, Serialize};
+
+/// A message a client sends to the server.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum ClientMessage {
+    /// Ask to join a match.
+    Join { name: String },
+    /// Signal that this player is ready to start.
+    Ready,
+    /// This tick's input for the sender's paddle.
+    Input { up: bool, down: bool },
+    /// Keep-alive probe; the server answers with [`ServerMessage::Pong`].
+    Ping { t: u64 },
+}
+
+/// A message the server sends to a client.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum ServerMessage {
+    /// Sent once after a successful join; carries the assigned identity.
+    Welcome { player_id: u32, match_id: u32 },
+    /// The authoritative state for the current tick.
+    Snapshot { state: GameState },
+    /// A point was just scored.
+    Score { scorer: u32, score: Score },
+    /// The match is over.
+    MatchEnd { winner: u32 },
+    /// Reply to [`ClientMessage::Ping`].
+    Pong { t: u64 },
+    /// Something went wrong; `message` is human-readable.
+    Error { message: String },
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn client_message_roundtrips_with_a_type_tag() {
+        let msg = ClientMessage::Input {
+            up: true,
+            down: false,
+        };
+        let json = serde_json::to_string(&msg).expect("serialize");
+        assert!(json.contains("\"type\":\"input\""));
+        let back: ClientMessage = serde_json::from_str(&json).expect("deserialize");
+        assert_eq!(msg, back);
+    }
+
+    #[test]
+    fn server_snapshot_carries_game_state() {
+        let msg = ServerMessage::Snapshot {
+            state: GameState::new(),
+        };
+        let json = serde_json::to_string(&msg).expect("serialize");
+        let back: ServerMessage = serde_json::from_str(&json).expect("deserialize");
+        assert_eq!(msg, back);
+    }
+}

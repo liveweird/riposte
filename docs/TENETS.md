@@ -1,0 +1,83 @@
+# Riposte — Tenets & Conventions
+
+The principles we add and respect. This is a living document: when we change a
+tenet, we record **why** in an ADR (`docs/adr/`) and update this file. The
+numbered ADRs are the decision log; this file is the current rulebook.
+
+---
+
+## Engineering tenets
+
+1. **Contract first.**
+   The simulation API and the network protocol are defined *before* their
+   implementations. Types are the single source of truth. TypeScript types are
+   **generated from Rust** (via `ts-rs`), never hand-duplicated.
+
+2. **One deterministic simulation.**
+   Game rules — physics, rebound angles, scoring — live in `riposte-core`: a
+   pure, fixed-timestep, zero-I/O module. It is the single source of truth for
+   local, CPU, and online play alike. No rule exists anywhere else.
+
+3. **Separation of concerns (SRP).**
+   Simulation, transport, and rendering are independent layers with
+   one-directional dependencies:
+   `core ← protocol ← server` and `core ← web`.
+   The renderer never mutates game state; the simulation never touches the DOM,
+   the clock, or a socket.
+
+4. **DRY.**
+   No logic or type exists in two places. Shared types are generated, not
+   copied. Conventions are written once, here.
+
+5. **SOLID.**
+   Prefer small, composable units. Depend on abstractions (traits) at the
+   boundaries between sim / transport / render. Open for extension (new renderers,
+   new input sources, new match modes) but closed for modification of the core.
+
+6. **Quality gates are non-negotiable.**
+   CI must be green before anything merges: formatting, `clippy`
+   (`-D warnings`), Biome, TypeScript strict, unit/integration tests, and a
+   dependency security audit. A red gate blocks the merge, no exceptions.
+
+7. **Test pyramid.**
+   Many fast, deterministic **unit** tests on the simulation; fewer **integration**
+   tests on contracts and wiring; a thin layer of **end-to-end** tests.
+   Property-based tests guard invariants (e.g. "the ball never escapes the court").
+
+8. **Docs are living artifacts.**
+   `ARCHITECTURE.md` and these tenets are kept current with the code — updated in
+   the same change that alters the design, not written once and abandoned.
+
+---
+
+## Code conventions
+
+### Rust
+- Edition **2024**; `clippy` pedantic lints on (denied in CI).
+- Default `rustfmt` style; no drive-by reformatting of unrelated code.
+- `unsafe_code = "forbid"` at the workspace level.
+- Errors: `thiserror` for library errors. No `unwrap()`/`expect()` in library
+  code paths (allowed in tests, benches, and examples).
+- Public items carry a `///` doc comment and at least one test or doctest.
+
+### TypeScript
+- `strict: true`; no `any` (use `unknown` + narrowing).
+- Biome for lint **and** format (one tool, one config).
+- Modules grouped by feature: `render/`, `input/`, `net/`, `ai/`.
+
+### General
+- Small, focused modules; composition over inheritance.
+- Names describe intent; avoid abbreviations except universally known ones
+  (`e2e`, `ws`, `cpu`).
+- Every significant decision gets a numbered ADR. If a decision could reasonably
+  go several ways, it gets an ADR.
+
+---
+
+## Decision log
+
+See [`docs/adr/`](./adr) for the numbered, chronological record of decisions.
+Current ADRs:
+
+- **0001** — Stack & architecture: polyglot monorepo, WASM shared core, Three.js.
+- **0002** — Multiplayer model: online-authoritative from the start.

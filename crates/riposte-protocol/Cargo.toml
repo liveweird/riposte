@@ -1,0 +1,15 @@
+[package]
+name = "riposte-protocol"
+description = "WebSocket message contract between clients and the server."
+version.workspace = true
+edition.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+riposte-core = { workspace = true }
+serde = { workspace = true }
+
+[dev-dependencies]
+serde_json = { workspace = true }

@@ -1,0 +1,27 @@
+# --- Rust ---
+target/
+**/*.rs.bk
+*.pdb
+
+# --- Web / Node ---
+node_modules/
+dist/
+build/
+.vite/
+coverage/
+*.tsbuildinfo
+
+# --- WASM (wasm-pack / wasm-bindgen output) ---
+pkg/
+wasm-pack.log
+
+# --- Generated contract artifacts (TS types generated from Rust) ---
+web/src/generated/
+
+# --- Env / OS / editor ---
+.env
+.env.*
+.DS_Store
+*.log
+.idea/
+.vscode/

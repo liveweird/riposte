@@ -1,0 +1,14 @@
+[package]
+name = "riposte-core"
+description = "Deterministic Pong simulation core (native + WebAssembly)."
+version.workspace = true
+edition.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+serde = { workspace = true }
+
+[dev-dependencies]
+serde_json = { workspace = true }
