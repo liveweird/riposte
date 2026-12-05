@@ -57,14 +57,25 @@ Dependencies point one way only:
 
 ## Data flow (online match)
 
-1. Client connects (`/ws`) and sends `Join`; server replies `Welcome`.
-2. Server runs the tick loop, advancing `riposte-core`.
-3. Server broadcasts `Snapshot` state at a fixed rate; clients render it.
-4. Clients send `Input`; server validates and applies it on the next tick.
-5. On a point, server emits `Score`; on match end, `MatchEnd`.
+1. Client opens `/ws`; the server claims one of two paddle slots and replies
+   `Welcome` with the assigned `player_id`. A connection beyond the two slots
+   is closed immediately.
+2. The match begins once **both** slots are occupied, serving toward the player
+   who joined second; until then the state stays `Waiting`.
+3. The server's tick loop advances `riposte-core` at `sim::TICK_RATE` and
+   broadcasts a `Snapshot` every tick; clients render it.
+4. Clients send `Input`; the server applies it to that paddle on the next tick.
+5. When a client disconnects its slot is freed — so a refreshed player can
+   rejoin — and the match resets, since a rally cannot continue with an empty
+   paddle.
 
 Client-side prediction and interpolation for smoothness are a later milestone;
 authority is never weakened to achieve them.
+
+> **Transitional note.** The web client's TypeScript types (`web/src/protocol.ts`)
+> are a hand-mirrored copy of the Rust contract, marked with a `TODO(contract)`.
+> Tenet 1 requires them to be *generated* from Rust via `ts-rs`; that codegen
+> lands before the mirror is trusted beyond Milestone 1.
 
 ## Determinism note
 
@@ -75,9 +86,10 @@ the core to fixed-point integers — the public contract and API stay the same.
 
 ## Milestones
 
-- **0 — contracts & quality scaffolding (this):** repo, tenets/ADRs, CI, lints,
+- **0 — contracts & quality scaffolding:** done — repo, tenets/ADRs, CI, lints,
   and the sim + protocol contracts.
-- **1 — web client + server wiring:** Three.js renderer, WASM core, WS protocol,
-  a playable online rally.
+- **1 — web client + server wiring (this):** Three.js renderer, WS protocol, and
+  a playable online rally. The core is verified to compile to WASM; the client
+  renders server snapshots for now (WASM bindings arrive with prediction).
 - **2 — feel & polish:** prediction/interpolation, serve rules, rally tuning.
 - **3 — CPU opponent & richer GFX (incl. 3D).**
