@@ -1,0 +1,63 @@
+# The authoritative Riposte game server.
+#
+# Internal-only (ClusterIP): the web (nginx) service proxies /ws to it. Build
+# the image first (`docker compose build` or `docker build -t riposte-server .`)
+# so the cluster can run it locally.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: riposte-server
+  labels:
+    app: riposte-server
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: riposte-server
+  template:
+    metadata:
+      labels:
+        app: riposte-server
+    spec:
+      containers:
+        - name: riposte-server
+          image: riposte-server:latest
+          # The image is built locally; never try to pull it from a registry.
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 3000
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 2
+            periodSeconds: 10
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 1
+            periodSeconds: 5
+          resources:
+            requests:
+              cpu: 50m
+              memory: 32Mi
+            limits:
+              cpu: 500m
+              memory: 128Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: riposte-server
+  labels:
+    app: riposte-server
+spec:
+  selector:
+    app: riposte-server
+  ports:
+    - name: http
+      port: 3000
+      targetPort: http
+  type: ClusterIP

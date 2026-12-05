@@ -1,0 +1,58 @@
+# nginx serving the static Riposte client and proxying /ws to the game server.
+#
+# Exposed on a NodePort so it is reachable from the host at
+# http://localhost:30080. Build the image first (`docker compose build` or
+# `docker build -t riposte-web web/`) so the cluster can run it locally.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: riposte-web
+  labels:
+    app: riposte-web
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: riposte-web
+  template:
+    metadata:
+      labels:
+        app: riposte-web
+    spec:
+      containers:
+        - name: nginx
+          image: riposte-web:latest
+          # The image is built locally; never try to pull it from a registry.
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 80
+          readinessProbe:
+            httpGet:
+              path: /
+              port: http
+            initialDelaySeconds: 1
+            periodSeconds: 5
+          resources:
+            requests:
+              cpu: 10m
+              memory: 16Mi
+            limits:
+              cpu: 200m
+              memory: 64Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: riposte-web
+  labels:
+    app: riposte-web
+spec:
+  selector:
+    app: riposte-web
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+      nodePort: 30080
+  type: NodePort
