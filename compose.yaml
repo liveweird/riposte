@@ -1,0 +1,24 @@
+# Local two-service deployment for Riposte.
+#
+#   riposte-server — the authoritative Rust game server (internal only).
+#   riposte-web    — nginx serving the built client and proxying /ws to the
+#                    server; this is the only published port.
+#
+# Start with:  docker compose up --build
+# Then open:   http://localhost:8000
+services:
+  riposte-server:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: riposte-server:latest
+
+  riposte-web:
+    build:
+      context: ./web
+      dockerfile: Dockerfile
+    image: riposte-web:latest
+    ports:
+      - "8000:80"
+    depends_on:
+      - riposte-server
