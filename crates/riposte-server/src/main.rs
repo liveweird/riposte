@@ -10,7 +10,12 @@ async fn main() {
     tokio::spawn(shared.clone().run_tick_loop());
 
     let app = router(shared);
-    let addr = SocketAddr::from(([127, 0, 0, 1], 3000));
+    // The bind address is configurable so the server can listen on all
+    // interfaces inside a container; it defaults to loopback for local dev.
+    let bind = std::env::var("RIPOSTE_BIND_ADDR").unwrap_or_else(|_| "127.0.0.1:3000".to_string());
+    let addr = bind
+        .parse::<SocketAddr>()
+        .expect("RIPOSTE_BIND_ADDR must be a valid socket address");
     let listener = tokio::net::TcpListener::bind(addr)
         .await
         .expect("failed to bind TCP listener");
