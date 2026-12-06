@@ -8,8 +8,9 @@
 
 use crate::input::Input;
 use crate::sim::{BALL_RADIUS, COURT_HEIGHT, COURT_WIDTH, PADDLE_INSET};
-use crate::state::GameState;
+use crate::state::{Ball, GameState};
 use serde::{Deserialize, Serialize};
+use std::cmp::Ordering;
 use ts_rs::TS;
 
 /// How strongly the CPU plays.
@@ -120,23 +121,41 @@ impl Cpu {
     /// The input for one tick, given the state *before* the tick.
     #[must_use]
     pub fn input(&mut self, state: &GameState) -> Input {
-        if state.ball.vel.x > 0.0 {
-            // The ball is coming at the CPU: refresh the aim on the reaction
+        if let Some(ball) = most_threatening(state) {
+            // A ball is coming at the CPU: refresh the aim on the reaction
             // cadence, then steer toward it.
             if self.cooldown == 0 {
-                self.target = intercept_y(state) + self.rng.unit() * self.tuning.aim_error;
+                self.target = intercept_y(ball) + self.rng.unit() * self.tuning.aim_error;
                 self.cooldown = self.tuning.reaction_ticks;
             } else {
                 self.cooldown -= 1;
             }
         } else {
-            // Not coming — held for a serve, or travelling away: recentre with
-            // no reaction delay, and be ready to refresh the aim at once.
+            // None is coming — held for a serve, or all travelling away:
+            // recentre with no reaction delay, and be ready to refresh the
+            // aim at once.
             self.target = COURT_HEIGHT / 2.0;
             self.cooldown = 0;
         }
         steer(state.right_paddle.y, self.target)
     }
+}
+
+/// The ball most threatening to the CPU's paddle: the approaching ball that
+/// will reach the paddle's plane soonest. With several balls (an extra ball,
+/// a toxic ball), the most urgent one wins; power-up spawns are ignored — the
+/// CPU plays pure Pong (ADR 0013).
+fn most_threatening(state: &GameState) -> Option<&Ball> {
+    let plane = COURT_WIDTH - PADDLE_INSET;
+    state
+        .balls
+        .iter()
+        .filter(|ball| ball.vel.x > 0.0)
+        .min_by(|a, b| {
+            let seconds_a = (plane - a.pos.x) / a.vel.x;
+            let seconds_b = (plane - b.pos.x) / b.vel.x;
+            seconds_a.partial_cmp(&seconds_b).unwrap_or(Ordering::Equal)
+        })
 }
 
 /// Steer the paddle toward `target`, with a deadband so it settles instead of
@@ -164,17 +183,16 @@ fn steer(paddle_y: f64, target: f64) -> Input {
 /// The ball's centre is confined to `[BALL_RADIUS, COURT_HEIGHT -
 /// BALL_RADIUS]`, so its `y` traces a triangle wave: fold the straight-line
 /// prediction into that band with the wave's period.
-fn intercept_y(state: &GameState) -> f64 {
+fn intercept_y(ball: &Ball) -> f64 {
     let plane = COURT_WIDTH - PADDLE_INSET;
-    let vx = state.ball.vel.x;
+    let vx = ball.vel.x;
     if vx <= 0.0 {
         // Not travelling toward the CPU's plane; the caller recentres anyway.
-        return state.ball.pos.y;
+        return ball.pos.y;
     }
-    let seconds = (plane - state.ball.pos.x) / vx;
+    let seconds = (plane - ball.pos.x) / vx;
     let span = COURT_HEIGHT - 2.0 * BALL_RADIUS;
-    let mut folded =
-        (state.ball.pos.y + state.ball.vel.y * seconds - BALL_RADIUS).rem_euclid(2.0 * span);
+    let mut folded = (ball.pos.y + ball.vel.y * seconds - BALL_RADIUS).rem_euclid(2.0 * span);
     if folded > span {
         folded = 2.0 * span - folded;
     }
@@ -198,8 +216,8 @@ mod tests {
         let mut state = playing();
         // A ball well left of centre, travelling right and up: its intercept
         // on the CPU's plane is high, so the CPU must rise to meet it.
-        state.ball.pos = Vec2 { x: 4.0, y: 4.0 };
-        state.ball.vel = Vec2 { x: 16.0, y: 8.0 };
+        state.balls[0].pos = Vec2 { x: 4.0, y: 4.0 };
+        state.balls[0].vel = Vec2 { x: 16.0, y: 8.0 };
         let mut cpu = Cpu::new(Difficulty::Hard, 42);
         let before = state.right_paddle.y;
         for _ in 0..30 {
@@ -216,8 +234,8 @@ mod tests {
     fn the_cpu_recentres_when_the_ball_travels_away() {
         let mut state = playing();
         state.right_paddle.y = 15.0;
-        state.ball.pos = Vec2 { x: 20.0, y: 15.0 };
-        state.ball.vel = Vec2 { x: -16.0, y: 0.0 };
+        state.balls[0].pos = Vec2 { x: 20.0, y: 15.0 };
+        state.balls[0].vel = Vec2 { x: -16.0, y: 0.0 };
         let mut cpu = Cpu::new(Difficulty::Easy, 7);
         for _ in 0..60 {
             let input = cpu.input(&state);
@@ -265,14 +283,14 @@ mod tests {
     fn the_intercept_folds_at_the_walls() {
         // A ball crossing the court without touching a wall.
         let mut state = playing();
-        state.ball.pos = Vec2 { x: 4.0, y: 9.0 };
-        state.ball.vel = Vec2 { x: 16.0, y: 0.0 };
-        assert!((intercept_y(&state) - 9.0).abs() < 1e-9);
+        state.balls[0].pos = Vec2 { x: 4.0, y: 9.0 };
+        state.balls[0].vel = Vec2 { x: 16.0, y: 0.0 };
+        assert!((intercept_y(&state.balls[0]) - 9.0).abs() < 1e-9);
 
         // A ball heading for the top wall folds back down.
-        state.ball.pos = Vec2 { x: 2.0, y: 17.0 };
-        state.ball.vel = Vec2 { x: 16.0, y: 10.0 };
-        let y = intercept_y(&state);
+        state.balls[0].pos = Vec2 { x: 2.0, y: 17.0 };
+        state.balls[0].vel = Vec2 { x: 16.0, y: 10.0 };
+        let y = intercept_y(&state.balls[0]);
         assert!(
             (BALL_RADIUS..=COURT_HEIGHT - BALL_RADIUS).contains(&y),
             "the prediction stays inside the court"

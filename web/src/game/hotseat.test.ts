@@ -4,12 +4,17 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 // the fixed-timestep loop logic can be tested without a wasm runtime.
 const { calls, FakeGame, setFinished } = vi.hoisted(() => {
   const calls = {
+    seeded: [] as bigint[],
     started: [] as boolean[],
     ticked: [] as boolean[][],
     freed: 0,
   };
   let finished = false;
   class FakeGame {
+    static with_seed(seed: bigint): FakeGame {
+      calls.seeded.push(seed);
+      return new FakeGame();
+    }
     start(serveRight: boolean): void {
       calls.started.push(serveRight);
     }
@@ -20,10 +25,15 @@ const { calls, FakeGame, setFinished } = vi.hoisted(() => {
       return JSON.stringify({
         tick: calls.ticked.length,
         status: finished ? "Finished" : "Playing",
-        ball: { pos: { x: 16, y: 9 }, vel: { x: 16, y: 0 } },
-        left_paddle: { y: 9 },
-        right_paddle: { y: 9 },
+        balls: [{ pos: { x: 16, y: 9 }, vel: { x: 16, y: 0 }, toxic_ticks: 0 }],
+        left_paddle: { y: 9, height: 4, effects: [] },
+        right_paddle: { y: 9, height: 4, effects: [] },
         score: { left: 0, right: 0 },
+        serve_ticks: 0,
+        serve_right: true,
+        power_ups: [],
+        spawn_ticks: 400,
+        spawn_rng: 1,
       });
     }
     free(): void {
@@ -45,10 +55,21 @@ import { HotseatMatch } from "./hotseat";
 
 describe("HotseatMatch", () => {
   beforeEach(() => {
+    calls.seeded.length = 0;
     calls.started.length = 0;
     calls.ticked.length = 0;
     calls.freed = 0;
     setFinished(false);
+  });
+
+  it("seeds the match from the browser's clock", async () => {
+    await HotseatMatch.create();
+    expect(calls.seeded).toHaveLength(1);
+    // The seed is a whole number below 2^53 — the browser's randomness,
+    // bound for the core's spawning RNG (ADR 0013).
+    const seed = calls.seeded[0];
+    expect(seed).toBeGreaterThan(0n);
+    expect(seed).toBeLessThan(BigInt(Number.MAX_SAFE_INTEGER));
   });
 
   it("starts serving toward player 2 and frees on dispose", async () => {

@@ -26,6 +26,8 @@ const WALL_BOUNCE_COUNT = 8;
 const WALL_BOUNCE_SPEED = 6;
 const SCORE_COUNT = 30;
 const SCORE_SPEED = 12;
+const COLLECT_COUNT = 16;
+const COLLECT_SPEED = 7;
 const SHAKE_DECAY = 3.2;
 const PADDLE_HIT_SHAKE = 0.25;
 const SCORE_SHAKE = 1;
@@ -68,6 +70,11 @@ export class Effects {
       case "score":
         this.#burst(event.at, SCORE_COUNT, SCORE_SPEED);
         this.#addShake(SCORE_SHAKE);
+        break;
+      case "collected":
+        // The spring itself: a burst where the power-up stood. No shake —
+        // the court's moment, not the court's earthquake.
+        this.#burst(event.at, COLLECT_COUNT, COLLECT_SPEED);
         break;
     }
   }

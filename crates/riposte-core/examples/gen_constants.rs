@@ -5,7 +5,8 @@
 //! `make contract`; CI fails if regenerating them changes the file.
 
 use riposte_core::sim::{
-    BALL_RADIUS, COURT_HEIGHT, COURT_WIDTH, PADDLE_HEIGHT, PADDLE_INSET, TICK_RATE,
+    BALL_RADIUS, COURT_HEIGHT, COURT_WIDTH, MAX_BALL_SPEED, PADDLE_HEIGHT, PADDLE_INSET,
+    PADDLE_POWERUP_DRIFT_SPEED, POWERUP_RADIUS, TICK_RATE, WALL_BEHIND,
 };
 
 /// Written above the generated values so the file never looks hand-maintained.
@@ -24,6 +25,13 @@ fn main() {
         ("PADDLE_HEIGHT", PADDLE_HEIGHT.to_string()),
         ("PADDLE_INSET", PADDLE_INSET.to_string()),
         ("BALL_RADIUS", BALL_RADIUS.to_string()),
+        ("POWERUP_RADIUS", POWERUP_RADIUS.to_string()),
+        ("WALL_BEHIND", WALL_BEHIND.to_string()),
+        ("MAX_BALL_SPEED", MAX_BALL_SPEED.to_string()),
+        (
+            "PADDLE_POWERUP_DRIFT_SPEED",
+            PADDLE_POWERUP_DRIFT_SPEED.to_string(),
+        ),
     ] {
         out.push_str(&format!("export const {name} = {value};\n"));
     }

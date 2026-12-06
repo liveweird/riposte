@@ -4,7 +4,9 @@
 //! no I/O and no wall clock.
 
 use crate::input::Input;
-use crate::state::{Ball, GameState, MatchStatus, Paddle, Score, Vec2};
+use crate::state::{
+    ActiveEffect, Ball, GameState, MatchStatus, Paddle, PowerUp, PowerUpKind, Score, Vec2,
+};
 
 /// Simulation ticks per second.
 pub const TICK_RATE: u32 = 60;
@@ -35,29 +37,127 @@ pub const WINNING_SCORE: u32 = 11;
 /// reposition, short enough to keep the rhythm.
 pub const SERVE_DELAY_TICKS: u32 = 45;
 
+/// Ticks between power-up spawn attempts, re-randomised each time (~6–9 s at
+/// the tick rate).
+pub const SPAWN_MIN_TICKS: u32 = 360;
+/// Upper end of the spawn window (~9 s).
+pub const SPAWN_MAX_TICKS: u32 = 540;
+/// The most power-ups on the court at once.
+pub const MAX_POWER_UPS: usize = 2;
+/// A power-up expires untouched after ~12 s.
+pub const POWERUP_LIFETIME_TICKS: u32 = 720;
+/// A paddle effect lasts ~8 s.
+pub const EFFECT_TICKS: u32 = 480;
+/// A toxic ball lives ~10 s.
+pub const TOXIC_LIFETIME_TICKS: u32 = 600;
+/// A power-up's radius: how big it sits on the court, and how far a paddle or
+/// ball must reach to spring it.
+pub const POWERUP_RADIUS: f64 = 0.6;
+/// The spawn band's x-range: power-ups appear in the court's middle.
+pub const SPAWN_X_MIN: f64 = 8.0;
+/// Upper end of the spawn band's x-range.
+pub const SPAWN_X_MAX: f64 = 24.0;
+/// The spawn band's lower y-range.
+pub const SPAWN_Y_MIN: f64 = 3.0;
+/// Upper end of the spawn band's y-range.
+pub const SPAWN_Y_MAX: f64 = 15.0;
+/// Two power-ups must be at least this far apart.
+pub const MIN_SPAWN_DISTANCE: f64 = 4.0;
+/// Paddle power-ups drift toward the nearest paddle plane at this speed, in
+/// court units per second — the middle band is out of a paddle's reach, so the
+/// drift is what makes them catchable.
+pub const PADDLE_POWERUP_DRIFT_SPEED: f64 = 3.0;
+/// "Ball faster" multiplies every ball's speed by this.
+pub const BALL_FASTER_FACTOR: f64 = 1.25;
+/// The wall rises this far behind the paddle's plane.
+pub const WALL_BEHIND: f64 = 0.5;
+
+/// How many times spawning tries to honour the minimum distance.
+const SPAWN_ATTEMPTS: u32 = 8;
+/// The size multiplier a "paddle longer" applies.
+const SIZE_LONGER: f64 = 1.5;
+/// The size multiplier a "paddle shorter" applies.
+const SIZE_SHORTER: f64 = 0.6;
+/// The speed multiplier a "paddle faster" applies.
+const SPEED_FASTER: f64 = 1.5;
+/// The speed multiplier a "paddle slower" applies.
+const SPEED_SLOWER: f64 = 0.6;
+/// The clamps on the combined size factor, so no paddle becomes absurd.
+const SIZE_FACTOR_MIN: f64 = 0.5;
+/// Upper clamp on the combined size factor.
+const SIZE_FACTOR_MAX: f64 = 2.0;
+/// The clamps on the combined speed factor.
+const SPEED_FACTOR_MIN: f64 = 0.5;
+/// Upper clamp on the combined speed factor.
+const SPEED_FACTOR_MAX: f64 = 2.0;
+/// How close a power-up must be to a paddle plane to be caught.
+const CATCH_EPSILON: f64 = 0.001;
+
+impl PowerUpKind {
+    /// Whether this power-up springs when the **ball** strikes it, as opposed to
+    /// when a **paddle** touches it.
+    pub fn sprung_by_ball(self) -> bool {
+        matches!(self, Self::BallFaster | Self::ExtraBall | Self::ToxicBall)
+    }
+
+    /// Whether the effect is positive for the one who springs it. Negatives are
+    /// the traps.
+    pub fn positive(self) -> bool {
+        !matches!(
+            self,
+            Self::PaddleShorter | Self::PaddleSlower | Self::ToxicBall
+        )
+    }
+
+    /// The size multiplier for a size power-up, if this is one.
+    pub fn size_factor(self) -> Option<f64> {
+        match self {
+            Self::PaddleLonger => Some(SIZE_LONGER),
+            Self::PaddleShorter => Some(SIZE_SHORTER),
+            _ => None,
+        }
+    }
+
+    /// The speed multiplier for a speed power-up, if this is one.
+    pub fn speed_factor(self) -> Option<f64> {
+        match self {
+            Self::PaddleFaster => Some(SPEED_FASTER),
+            Self::PaddleSlower => Some(SPEED_SLOWER),
+            _ => None,
+        }
+    }
+}
+
 impl GameState {
     /// A fresh match in [`MatchStatus::Waiting`], ball and paddles centred.
     #[must_use]
     pub fn new() -> Self {
+        Self::with_seed(0)
+    }
+
+    /// A fresh match seeded for spawning: the same seed replays the same
+    /// power-up spawns and toxic-ball serves. The seed is masked to a nonzero
+    /// state, so zero cannot stick.
+    #[must_use]
+    pub fn with_seed(seed: u64) -> Self {
+        let mut spawn_rng = seed | 1;
+        let spawn_ticks = rng_range(&mut spawn_rng, SPAWN_MIN_TICKS, SPAWN_MAX_TICKS);
         Self {
             tick: 0,
             status: MatchStatus::Waiting,
-            ball: Ball {
-                pos: Vec2 {
-                    x: COURT_WIDTH / 2.0,
-                    y: COURT_HEIGHT / 2.0,
-                },
+            balls: vec![Ball {
+                pos: centre(),
                 vel: Vec2 { x: 0.0, y: 0.0 },
-            },
-            left_paddle: Paddle {
-                y: COURT_HEIGHT / 2.0,
-            },
-            right_paddle: Paddle {
-                y: COURT_HEIGHT / 2.0,
-            },
+                toxic_ticks: 0,
+            }],
+            left_paddle: centred_paddle(),
+            right_paddle: centred_paddle(),
             score: Score { left: 0, right: 0 },
             serve_ticks: 0,
             serve_right: true,
+            power_ups: Vec::new(),
+            spawn_ticks,
+            spawn_rng,
         }
     }
 
@@ -68,10 +168,12 @@ impl GameState {
         self.serve_right = serve_right;
         self.serve_ticks = 0;
         let dir = if serve_right { 1.0 } else { -1.0 };
-        self.ball.vel = Vec2 {
-            x: dir * BALL_SPEED,
-            y: 0.0,
-        };
+        for ball in &mut self.balls {
+            ball.vel = Vec2 {
+                x: dir * BALL_SPEED,
+                y: 0.0,
+            };
+        }
         self.status = MatchStatus::Playing;
     }
 }
@@ -79,6 +181,23 @@ impl GameState {
 impl Default for GameState {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+/// The court's centre.
+fn centre() -> Vec2 {
+    Vec2 {
+        x: COURT_WIDTH / 2.0,
+        y: COURT_HEIGHT / 2.0,
+    }
+}
+
+/// A paddle centred at its full, unmodified height.
+fn centred_paddle() -> Paddle {
+    Paddle {
+        y: COURT_HEIGHT / 2.0,
+        height: PADDLE_HEIGHT,
+        effects: Vec::new(),
     }
 }
 
@@ -94,117 +213,510 @@ pub fn tick(state: &mut GameState, left: Input, right: Input) {
     }
     state.tick += 1;
     let dt = 1.0 / f64::from(TICK_RATE);
+    // Effects tick first, so the paddles move with their live size and speed.
+    step_effects(&mut state.left_paddle);
+    step_effects(&mut state.right_paddle);
     move_paddle(&mut state.left_paddle, left, dt);
     move_paddle(&mut state.right_paddle, right, dt);
+    step_power_ups(state);
     if state.serve_ticks > 0 {
         state.serve_ticks -= 1;
         if state.serve_ticks == 0 {
             serve(state);
         }
     } else {
-        move_ball(state, dt);
+        move_balls(state, dt);
+        // A pending serve holds the balls, so ball power-ups only spring off
+        // live play; paddle power-ups spring whenever a paddle can reach them.
+        collect_ball_power_ups(state);
     }
+    collect_paddle_power_ups(state);
+    step_toxic(state);
 }
 
 /// Set the ball in motion toward the side recorded in the state.
 fn serve(state: &mut GameState) {
     let dir = if state.serve_right { 1.0 } else { -1.0 };
-    state.ball.vel = Vec2 {
-        x: dir * BALL_SPEED,
-        y: 0.0,
-    };
+    for ball in &mut state.balls {
+        ball.vel = Vec2 {
+            x: dir * BALL_SPEED,
+            y: 0.0,
+        };
+    }
 }
 
+/// Move one paddle by its input, at its live (effect-adjusted) speed, clamped
+/// to the court by its live height.
 fn move_paddle(paddle: &mut Paddle, input: Input, dt: f64) {
     let direction = i8::from(input.up) - i8::from(input.down);
-    let half = PADDLE_HEIGHT / 2.0;
-    paddle.y =
-        (paddle.y + f64::from(direction) * PADDLE_SPEED * dt).clamp(half, COURT_HEIGHT - half);
+    let half = paddle.height / 2.0;
+    paddle.y = (paddle.y + f64::from(direction) * live_speed(paddle) * dt)
+        .clamp(half, COURT_HEIGHT - half);
 }
 
-fn move_ball(state: &mut GameState, dt: f64) {
-    state.ball.pos.x += state.ball.vel.x * dt;
-    state.ball.pos.y += state.ball.vel.y * dt;
-    bounce_walls(state);
-    bounce_paddles(state);
-    check_score(state);
+/// Move every ball, bounce it off the walls, paddles, and any power-up wall,
+/// then resolve exits.
+fn move_balls(state: &mut GameState, dt: f64) {
+    move_every_ball(state, dt);
+    check_scores(state);
 }
 
-fn bounce_walls(state: &mut GameState) {
-    if state.ball.pos.y - BALL_RADIUS < 0.0 {
-        state.ball.pos.y = BALL_RADIUS;
-        state.ball.vel.y = -state.ball.vel.y;
-    } else if state.ball.pos.y + BALL_RADIUS > COURT_HEIGHT {
-        state.ball.pos.y = COURT_HEIGHT - BALL_RADIUS;
-        state.ball.vel.y = -state.ball.vel.y;
+/// Integrate one tick of ball physics. The balls, paddles, and walls are
+/// disjoint fields, so the borrows do not overlap.
+fn move_every_ball(state: &mut GameState, dt: f64) {
+    let GameState {
+        balls,
+        left_paddle,
+        right_paddle,
+        ..
+    } = state;
+    for ball in balls.iter_mut() {
+        ball.pos.x += ball.vel.x * dt;
+        ball.pos.y += ball.vel.y * dt;
+        bounce_walls(ball);
+        bounce_paddles(left_paddle, right_paddle, ball);
+        bounce_power_up_walls(left_paddle, right_paddle, ball);
     }
 }
 
-fn bounce_paddles(state: &mut GameState) {
-    // Left paddle: the ball travelling left has reached its plane.
-    if state.ball.vel.x < 0.0
-        && state.ball.pos.x - BALL_RADIUS <= PADDLE_INSET
-        && within_paddle(state.ball.pos.y, state.left_paddle.y)
-    {
-        state.ball.pos.x = PADDLE_INSET + BALL_RADIUS;
-        rebound(state, state.left_paddle.y, 1.0);
-    }
-    // Right paddle: the ball travelling right has reached its plane.
-    if state.ball.vel.x > 0.0
-        && state.ball.pos.x + BALL_RADIUS >= COURT_WIDTH - PADDLE_INSET
-        && within_paddle(state.ball.pos.y, state.right_paddle.y)
-    {
-        state.ball.pos.x = COURT_WIDTH - PADDLE_INSET - BALL_RADIUS;
-        rebound(state, state.right_paddle.y, -1.0);
+/// Reflect a ball off the top and bottom walls.
+fn bounce_walls(ball: &mut Ball) {
+    if ball.pos.y - BALL_RADIUS < 0.0 {
+        ball.pos.y = BALL_RADIUS;
+        ball.vel.y = -ball.vel.y;
+    } else if ball.pos.y + BALL_RADIUS > COURT_HEIGHT {
+        ball.pos.y = COURT_HEIGHT - BALL_RADIUS;
+        ball.vel.y = -ball.vel.y;
     }
 }
 
-fn within_paddle(ball_y: f64, paddle_y: f64) -> bool {
-    let half = PADDLE_HEIGHT / 2.0;
-    ball_y >= paddle_y - half && ball_y <= paddle_y + half
+/// Reflect a ball off whichever paddle it has reached, angling the rebound by
+/// how off-centre the hit was and accelerating the rally. A toxic ball curses
+/// whoever strikes it.
+fn bounce_paddles(left: &mut Paddle, right: &mut Paddle, ball: &mut Ball) {
+    let hit_left =
+        ball.vel.x < 0.0 && ball.pos.x - BALL_RADIUS <= PADDLE_INSET && covers(ball.pos.y, left);
+    if hit_left {
+        ball.pos.x = PADDLE_INSET + BALL_RADIUS;
+        rebound(ball, left.y, left.height, 1.0);
+        if ball.toxic_ticks > 0 {
+            curse(left);
+        }
+    }
+    let hit_right = ball.vel.x > 0.0
+        && ball.pos.x + BALL_RADIUS >= COURT_WIDTH - PADDLE_INSET
+        && covers(ball.pos.y, right);
+    if hit_right {
+        ball.pos.x = COURT_WIDTH - PADDLE_INSET - BALL_RADIUS;
+        rebound(ball, right.y, right.height, -1.0);
+        if ball.toxic_ticks > 0 {
+            curse(right);
+        }
+    }
+}
+
+/// Does the paddle's live extent cover `ball_y`?
+fn covers(ball_y: f64, paddle: &Paddle) -> bool {
+    let half = paddle.height / 2.0;
+    ball_y >= paddle.y - half && ball_y <= paddle.y + half
 }
 
 /// Reflect the ball off a paddle, angling the rebound by how off-centre the hit
 /// was and accelerating the rally.
-fn rebound(state: &mut GameState, paddle_y: f64, direction: f64) {
-    let offset = ((state.ball.pos.y - paddle_y) / (PADDLE_HEIGHT / 2.0)).clamp(-1.0, 1.0);
-    let base = state.ball.vel.x.hypot(state.ball.vel.y);
+fn rebound(ball: &mut Ball, paddle_y: f64, paddle_height: f64, direction: f64) {
+    let offset = ((ball.pos.y - paddle_y) / (paddle_height / 2.0)).clamp(-1.0, 1.0);
+    let base = ball.vel.x.hypot(ball.vel.y);
     let speed = (base + SPEED_INCREMENT).min(MAX_BALL_SPEED);
     let angle = offset * MAX_REBOUND_ANGLE;
-    state.ball.vel = Vec2 {
+    ball.vel = Vec2 {
         x: direction * speed * angle.cos(),
         y: speed * angle.sin(),
     };
 }
 
-fn check_score(state: &mut GameState) {
-    if state.ball.pos.x < 0.0 {
-        award(state, true);
-    } else if state.ball.pos.x > COURT_WIDTH {
-        award(state, false);
+/// Bounce a ball off a power-up wall: a full-height barrier behind a paddle
+/// that has one. The ball cannot pass it, so a point cannot be scored past it.
+fn bounce_power_up_walls(left: &Paddle, right: &Paddle, ball: &mut Ball) {
+    if has_wall(left) && ball.vel.x < 0.0 {
+        let wall_x = PADDLE_INSET - WALL_BEHIND;
+        if ball.pos.x - BALL_RADIUS <= wall_x {
+            ball.pos.x = wall_x + BALL_RADIUS;
+            ball.vel.x = -ball.vel.x;
+        }
+    }
+    if has_wall(right) && ball.vel.x > 0.0 {
+        let wall_x = COURT_WIDTH - PADDLE_INSET + WALL_BEHIND;
+        if ball.pos.x + BALL_RADIUS >= wall_x {
+            ball.pos.x = wall_x - BALL_RADIUS;
+            ball.vel.x = -ball.vel.x;
+        }
     }
 }
 
-/// Credit a point, end the match if it is won, otherwise reset the ball to
-/// centre and schedule a serve toward the player who conceded the point.
+/// Does this paddle have a wall raised behind it?
+fn has_wall(paddle: &Paddle) -> bool {
+    paddle
+        .effects
+        .iter()
+        .any(|effect| effect.kind == PowerUpKind::Wall)
+}
+
+/// Resolve ball exits. A ball that leaves the court is gone; only the last
+/// ball's exit scores, so earlier exits vanish with no point (ADR 0013).
+fn check_scores(state: &mut GameState) {
+    let mut last_exit: Option<bool> = None;
+    state.balls.retain(|ball| {
+        if ball.pos.x < 0.0 {
+            last_exit = Some(true);
+            false
+        } else if ball.pos.x > COURT_WIDTH {
+            last_exit = Some(false);
+            false
+        } else {
+            true
+        }
+    });
+    if let Some(right_scored) = last_exit
+        && state.balls.is_empty()
+    {
+        award(state, right_scored);
+    }
+}
+
+/// Credit a point, end the match if it is won, otherwise clear the court, reset
+/// to a single ball at centre, and schedule a serve toward the player who
+/// conceded the point.
 fn award(state: &mut GameState, right_scored: bool) {
     if right_scored {
         state.score.right += 1;
     } else {
         state.score.left += 1;
     }
+    // The court clears on a point: every live power-up is removed.
+    state.power_ups.clear();
     if state.score.left >= WINNING_SCORE || state.score.right >= WINNING_SCORE {
         state.status = MatchStatus::Finished;
-        state.ball.vel = Vec2 { x: 0.0, y: 0.0 };
         return;
     }
-    state.ball.pos = Vec2 {
-        x: COURT_WIDTH / 2.0,
-        y: COURT_HEIGHT / 2.0,
-    };
-    state.ball.vel = Vec2 { x: 0.0, y: 0.0 };
+    state.balls = vec![Ball {
+        pos: centre(),
+        vel: Vec2 { x: 0.0, y: 0.0 },
+        toxic_ticks: 0,
+    }];
     state.serve_right = !right_scored;
     state.serve_ticks = SERVE_DELAY_TICKS;
+}
+
+/// Step the power-up court: age and drift the live power-ups, expire them, and
+/// run the spawn cadence.
+fn step_power_ups(state: &mut GameState) {
+    for power_up in &mut state.power_ups {
+        power_up.ticks = power_up.ticks.saturating_sub(1);
+        if !power_up.kind.sprung_by_ball() {
+            drift_to_nearest_plane(&mut power_up.pos);
+        }
+    }
+    state.power_ups.retain(|power_up| power_up.ticks > 0);
+    state.spawn_ticks = state.spawn_ticks.saturating_sub(1);
+    if state.spawn_ticks == 0 {
+        if state.power_ups.len() < MAX_POWER_UPS {
+            spawn_power_up(state);
+        }
+        state.spawn_ticks = rng_range(&mut state.spawn_rng, SPAWN_MIN_TICKS, SPAWN_MAX_TICKS);
+    }
+}
+
+/// Drift a paddle power-up horizontally toward the nearest paddle plane, so a
+/// paddle can slide to it and catch it.
+fn drift_to_nearest_plane(pos: &mut Vec2) {
+    let target = if pos.x < COURT_WIDTH / 2.0 {
+        PADDLE_INSET
+    } else {
+        COURT_WIDTH - PADDLE_INSET
+    };
+    let step = PADDLE_POWERUP_DRIFT_SPEED / f64::from(TICK_RATE);
+    if pos.x < target {
+        pos.x = (pos.x + step).min(target);
+    } else if pos.x > target {
+        pos.x = (pos.x - step).max(target);
+    }
+}
+
+/// Place a new power-up on the court: a random kind at a random middle-band
+/// position, at least [`MIN_SPAWN_DISTANCE`] from the others.
+fn spawn_power_up(state: &mut GameState) {
+    let kind = spawn_kind(&mut state.spawn_rng);
+    let pos = spawn_position(&state.power_ups, &mut state.spawn_rng);
+    state.power_ups.push(PowerUp {
+        kind,
+        pos,
+        ticks: POWERUP_LIFETIME_TICKS,
+    });
+}
+
+/// Pick a kind uniformly from the eight.
+fn spawn_kind(seed: &mut u64) -> PowerUpKind {
+    const KINDS: [PowerUpKind; 8] = [
+        PowerUpKind::BallFaster,
+        PowerUpKind::PaddleLonger,
+        PowerUpKind::PaddleShorter,
+        PowerUpKind::PaddleFaster,
+        PowerUpKind::PaddleSlower,
+        PowerUpKind::ExtraBall,
+        PowerUpKind::Wall,
+        PowerUpKind::ToxicBall,
+    ];
+    KINDS[rng_range(seed, 0, 7) as usize]
+}
+
+/// Pick a spawn position in the middle band, retrying to keep it at least
+/// [`MIN_SPAWN_DISTANCE`] from the power-ups already on court.
+fn spawn_position(existing: &[PowerUp], seed: &mut u64) -> Vec2 {
+    let mut candidate = Vec2 {
+        x: SPAWN_X_MIN,
+        y: SPAWN_Y_MIN,
+    };
+    for _ in 0..SPAWN_ATTEMPTS {
+        candidate = Vec2 {
+            x: rng_float(seed, SPAWN_X_MIN, SPAWN_X_MAX),
+            y: rng_float(seed, SPAWN_Y_MIN, SPAWN_Y_MAX),
+        };
+        let far_enough = existing.iter().all(|other| {
+            (other.pos.x - candidate.x).hypot(other.pos.y - candidate.y) >= MIN_SPAWN_DISTANCE
+        });
+        if far_enough {
+            break;
+        }
+    }
+    candidate
+}
+
+/// Spring the ball power-ups a ball struck this tick.
+fn collect_ball_power_ups(state: &mut GameState) {
+    let mut i = 0;
+    while i < state.power_ups.len() {
+        let power_up = state.power_ups[i];
+        if power_up.kind.sprung_by_ball() {
+            let struck = state.balls.iter().any(|ball| {
+                (ball.pos.x - power_up.pos.x).hypot(ball.pos.y - power_up.pos.y)
+                    <= BALL_RADIUS + POWERUP_RADIUS
+            });
+            if struck {
+                state.power_ups.remove(i);
+                apply_ball_power_up(state, power_up.kind);
+                continue;
+            }
+        }
+        i += 1;
+    }
+}
+
+/// Apply the global effect of a ball power-up.
+fn apply_ball_power_up(state: &mut GameState, kind: PowerUpKind) {
+    match kind {
+        PowerUpKind::BallFaster => speed_up_all_balls(state),
+        PowerUpKind::ExtraBall => spawn_served_ball(state, 0),
+        PowerUpKind::ToxicBall => spawn_served_ball(state, TOXIC_LIFETIME_TICKS),
+        _ => {}
+    }
+}
+
+/// Multiply every ball's speed by [`BALL_FASTER_FACTOR`], clamped to the
+/// ceiling — one rule, the whole rally accelerates.
+fn speed_up_all_balls(state: &mut GameState) {
+    for ball in &mut state.balls {
+        let speed = ball.vel.x.hypot(ball.vel.y);
+        if speed > 0.0 {
+            let boosted = (speed * BALL_FASTER_FACTOR).min(MAX_BALL_SPEED);
+            let scale = boosted / speed;
+            ball.vel.x *= scale;
+            ball.vel.y *= scale;
+        }
+    }
+}
+
+/// Add a ball at centre, served toward a seeded-random side. A toxic count
+/// gives it a cursed life.
+fn spawn_served_ball(state: &mut GameState, toxic_ticks: u32) {
+    let serve_right = rng_side(&mut state.spawn_rng);
+    let dir = if serve_right { 1.0 } else { -1.0 };
+    state.balls.push(Ball {
+        pos: centre(),
+        vel: Vec2 {
+            x: dir * BALL_SPEED,
+            y: 0.0,
+        },
+        toxic_ticks,
+    });
+}
+
+/// Spring the paddle power-ups a paddle touched this tick.
+fn collect_paddle_power_ups(state: &mut GameState) {
+    let mut i = 0;
+    while i < state.power_ups.len() {
+        let power_up = state.power_ups[i];
+        if !power_up.kind.sprung_by_ball()
+            && let Some(side) = touched_by_paddle(state, power_up)
+        {
+            state.power_ups.remove(i);
+            match side {
+                Side::Left => apply_effect(&mut state.left_paddle, power_up.kind),
+                Side::Right => apply_effect(&mut state.right_paddle, power_up.kind),
+            }
+            continue;
+        }
+        i += 1;
+    }
+}
+
+/// Which paddle (if any) has reached a docked paddle power-up: the one whose
+/// plane the power-up has drifted to, with its live extent covering the
+/// power-up's y.
+fn touched_by_paddle(state: &GameState, power_up: PowerUp) -> Option<Side> {
+    if near_plane(power_up.pos.x, PADDLE_INSET) && paddle_covers(&state.left_paddle, power_up.pos.y)
+    {
+        Some(Side::Left)
+    } else if near_plane(power_up.pos.x, COURT_WIDTH - PADDLE_INSET)
+        && paddle_covers(&state.right_paddle, power_up.pos.y)
+    {
+        Some(Side::Right)
+    } else {
+        None
+    }
+}
+
+/// Is `x` at `plane`, close enough to count as docked?
+fn near_plane(x: f64, plane: f64) -> bool {
+    (x - plane).abs() < CATCH_EPSILON
+}
+
+/// Does the paddle's live extent — widened by the power-up's radius — cover
+/// `y`?
+fn paddle_covers(paddle: &Paddle, y: f64) -> bool {
+    let half = paddle.height / 2.0 + POWERUP_RADIUS;
+    y >= paddle.y - half && y <= paddle.y + half
+}
+
+/// A paddle side, for naming who touched a power-up.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Side {
+    Left,
+    Right,
+}
+
+/// Refresh an existing effect of this kind, or add a new one, and make the
+/// paddle's live height reflect it at once — the paddle is never a tick stale
+/// about its own size.
+fn apply_effect(paddle: &mut Paddle, kind: PowerUpKind) {
+    match paddle.effects.iter_mut().find(|effect| effect.kind == kind) {
+        Some(effect) => effect.ticks = EFFECT_TICKS,
+        None => paddle.effects.push(ActiveEffect {
+            kind,
+            ticks: EFFECT_TICKS,
+        }),
+    }
+    paddle.height = live_height(paddle);
+}
+
+/// Curse a paddle: slower and smaller, for the effect duration.
+fn curse(paddle: &mut Paddle) {
+    apply_effect(paddle, PowerUpKind::PaddleSlower);
+    apply_effect(paddle, PowerUpKind::PaddleShorter);
+}
+
+/// Age the paddle's effects, drop the expired ones, and refresh the live
+/// height from whatever is still running.
+fn step_effects(paddle: &mut Paddle) {
+    for effect in &mut paddle.effects {
+        effect.ticks = effect.ticks.saturating_sub(1);
+    }
+    paddle.effects.retain(|effect| effect.ticks > 0);
+    paddle.height = live_height(paddle);
+}
+
+/// The paddle's live height: the base height times the running size effects'
+/// factors, clamped so no paddle becomes absurd.
+fn live_height(paddle: &Paddle) -> f64 {
+    let mut factor = 1.0;
+    for effect in &paddle.effects {
+        if let Some(kind_factor) = effect.kind.size_factor() {
+            factor *= kind_factor;
+        }
+    }
+    (PADDLE_HEIGHT * factor).clamp(
+        PADDLE_HEIGHT * SIZE_FACTOR_MIN,
+        PADDLE_HEIGHT * SIZE_FACTOR_MAX,
+    )
+}
+
+/// The paddle's live speed: the base speed times the running speed effects'
+/// factors, clamped.
+fn live_speed(paddle: &Paddle) -> f64 {
+    let mut factor = 1.0;
+    for effect in &paddle.effects {
+        if let Some(kind_factor) = effect.kind.speed_factor() {
+            factor *= kind_factor;
+        }
+    }
+    (PADDLE_SPEED * factor).clamp(
+        PADDLE_SPEED * SPEED_FACTOR_MIN,
+        PADDLE_SPEED * SPEED_FACTOR_MAX,
+    )
+}
+
+/// Age the toxic balls, drop the expired ones, and respawn a fresh ball if a
+/// toxic ball was the last one alive — so toxic-ball play can never dead-end
+/// into zero balls.
+fn step_toxic(state: &mut GameState) {
+    let mut respawn = false;
+    let mut i = 0;
+    while i < state.balls.len() {
+        if state.balls[i].toxic_ticks > 0 {
+            state.balls[i].toxic_ticks -= 1;
+            if state.balls[i].toxic_ticks == 0 {
+                state.balls.remove(i);
+                if state.balls.is_empty() {
+                    respawn = true;
+                }
+                continue;
+            }
+        }
+        i += 1;
+    }
+    if respawn {
+        spawn_served_ball(state, 0);
+    }
+}
+
+/// Advance the xorshift64\* generator; the same seed replays the same stream.
+fn rng_step(seed: &mut u64) -> u64 {
+    let mut x = *seed;
+    x ^= x << 13;
+    x ^= x >> 7;
+    x ^= x << 17;
+    *seed = x;
+    x
+}
+
+/// A uniform value in `[0, 1)` from the generator's high 53 bits.
+fn rng_unit(seed: &mut u64) -> f64 {
+    (rng_step(seed) >> 11) as f64 / (u64::MAX >> 11) as f64
+}
+
+/// A uniform integer in `[lo, hi]`, inclusive.
+fn rng_range(seed: &mut u64, lo: u32, hi: u32) -> u32 {
+    let span = u64::from(hi) - u64::from(lo) + 1;
+    lo + (rng_step(seed) % span) as u32
+}
+
+/// A uniform float in `[lo, hi)`.
+fn rng_float(seed: &mut u64, lo: f64, hi: f64) -> f64 {
+    lo + rng_unit(seed) * (hi - lo)
+}
+
+/// A seeded-random side: `true` serves right.
+fn rng_side(seed: &mut u64) -> bool {
+    rng_step(seed) & 1 == 0
 }
 
 #[cfg(test)]
@@ -245,49 +757,53 @@ mod tests {
     #[test]
     fn ball_bounces_off_the_top_wall() {
         let mut state = playing();
-        state.ball.pos = Vec2 {
+        state.balls[0].pos = Vec2 {
             x: COURT_WIDTH / 2.0,
             y: COURT_HEIGHT - BALL_RADIUS - 0.01,
         };
-        state.ball.vel = Vec2 {
+        state.balls[0].vel = Vec2 {
             x: 0.0,
             y: BALL_SPEED,
         };
         tick(&mut state, Input::neutral(), Input::neutral());
-        assert!(state.ball.vel.y < 0.0);
+        assert!(state.balls[0].vel.y < 0.0);
     }
 
     #[test]
     fn off_centre_hit_rebounds_at_an_angle_and_accelerates() {
         let mut state = playing();
         state.left_paddle.y = COURT_HEIGHT / 2.0;
-        state.ball.pos = Vec2 {
+        state.balls[0].pos = Vec2 {
             x: PADDLE_INSET + BALL_RADIUS + 0.01,
             y: COURT_HEIGHT / 2.0 + 1.0,
         };
-        state.ball.vel = Vec2 {
+        state.balls[0].vel = Vec2 {
             x: -BALL_SPEED,
             y: 0.0,
         };
         tick(&mut state, Input::neutral(), Input::neutral());
-        assert!(state.ball.vel.x > 0.0, "ball must rebound to the right");
-        assert!(state.ball.vel.y > 0.0, "off-centre hit deflects upward");
-        let speed = state.ball.vel.x.hypot(state.ball.vel.y);
+        assert!(state.balls[0].vel.x > 0.0, "ball must rebound to the right");
+        assert!(state.balls[0].vel.y > 0.0, "off-centre hit deflects upward");
+        let speed = state.balls[0].vel.x.hypot(state.balls[0].vel.y);
         assert!(speed > BALL_SPEED, "rally accelerates");
     }
 
     #[test]
     fn ball_past_the_left_edge_scores_for_right() {
         let mut state = playing();
-        state.ball.pos = Vec2 { x: -0.1, y: 1.0 };
-        state.ball.vel = Vec2 {
+        state.balls[0].pos = Vec2 { x: -0.1, y: 1.0 };
+        state.balls[0].vel = Vec2 {
             x: -BALL_SPEED,
             y: 0.0,
         };
         tick(&mut state, Input::neutral(), Input::neutral());
         assert_eq!(state.score.right, 1);
         assert_eq!(state.status, MatchStatus::Playing);
-        assert_eq!(state.ball.pos.x, COURT_WIDTH / 2.0, "ball resets to centre");
+        assert_eq!(
+            state.balls[0].pos.x,
+            COURT_WIDTH / 2.0,
+            "ball resets to centre"
+        );
         assert_eq!(
             state.serve_ticks, SERVE_DELAY_TICKS,
             "a serve is scheduled after the point"
@@ -298,8 +814,8 @@ mod tests {
     fn a_point_holds_the_ball_then_serves_toward_the_conceder() {
         let mut state = playing();
         // Right scores: the ball has passed the left edge.
-        state.ball.pos = Vec2 { x: -0.1, y: 1.0 };
-        state.ball.vel = Vec2 {
+        state.balls[0].pos = Vec2 { x: -0.1, y: 1.0 };
+        state.balls[0].vel = Vec2 {
             x: -BALL_SPEED,
             y: 0.0,
         };
@@ -313,21 +829,28 @@ mod tests {
         // The ball waits at the centre while the countdown runs.
         for _ in 0..SERVE_DELAY_TICKS - 1 {
             tick(&mut state, Input::neutral(), Input::neutral());
-            assert_eq!(state.ball.vel, Vec2 { x: 0.0, y: 0.0 }, "the ball is held");
-            assert_eq!(state.ball.pos.x, COURT_WIDTH / 2.0, "the ball waits");
+            assert_eq!(
+                state.balls[0].vel,
+                Vec2 { x: 0.0, y: 0.0 },
+                "the ball is held"
+            );
+            assert_eq!(state.balls[0].pos.x, COURT_WIDTH / 2.0, "the ball waits");
         }
         // The final tick of the countdown serves.
         tick(&mut state, Input::neutral(), Input::neutral());
         assert_eq!(state.serve_ticks, 0);
-        assert_eq!(state.ball.vel.x, -BALL_SPEED, "served toward the conceder");
-        assert_eq!(state.ball.vel.y, 0.0);
+        assert_eq!(
+            state.balls[0].vel.x, -BALL_SPEED,
+            "served toward the conceder"
+        );
+        assert_eq!(state.balls[0].vel.y, 0.0);
     }
 
     #[test]
     fn paddles_keep_moving_during_the_serve_delay() {
         let mut state = playing();
-        state.ball.pos = Vec2 { x: -0.1, y: 1.0 };
-        state.ball.vel = Vec2 {
+        state.balls[0].pos = Vec2 { x: -0.1, y: 1.0 };
+        state.balls[0].vel = Vec2 {
             x: -BALL_SPEED,
             y: 0.0,
         };
@@ -345,7 +868,7 @@ mod tests {
             state.left_paddle.y > before,
             "paddles move during the delay"
         );
-        assert_eq!(state.ball.vel.y, 0.0, "the ball is still held");
+        assert_eq!(state.balls[0].vel.y, 0.0, "the ball is still held");
     }
 
     #[test]
@@ -353,15 +876,15 @@ mod tests {
         let mut state = GameState::new();
         state.start(true);
         assert_eq!(state.serve_ticks, 0, "play begins immediately");
-        assert!(state.ball.vel.x > 0.0);
+        assert!(state.balls[0].vel.x > 0.0);
     }
 
     #[test]
     fn match_finishes_at_the_winning_score() {
         let mut state = playing();
         state.score.right = WINNING_SCORE - 1;
-        state.ball.pos = Vec2 { x: -0.1, y: 1.0 };
-        state.ball.vel = Vec2 {
+        state.balls[0].pos = Vec2 { x: -0.1, y: 1.0 };
+        state.balls[0].vel = Vec2 {
             x: -BALL_SPEED,
             y: 0.0,
         };
@@ -380,5 +903,310 @@ mod tests {
         let json = serde_json::to_string(&state).expect("serialize");
         let back: GameState = serde_json::from_str(&json).expect("deserialize");
         assert_eq!(state, back);
+    }
+
+    // --- Milestone 6: power-ups (ADR 0013) ---
+
+    #[test]
+    fn a_power_up_spawns_on_the_cadence() {
+        let mut state = playing();
+        state.spawn_ticks = 1;
+        tick(&mut state, Input::neutral(), Input::neutral());
+        assert_eq!(state.power_ups.len(), 1, "the cadence spawns one");
+        let power_up = state.power_ups[0];
+        assert!(
+            (SPAWN_X_MIN..=SPAWN_X_MAX).contains(&power_up.pos.x),
+            "the spawn sits in the middle band"
+        );
+        assert!(
+            (SPAWN_Y_MIN..=SPAWN_Y_MAX).contains(&power_up.pos.y),
+            "the spawn sits in the middle band"
+        );
+        assert_eq!(
+            power_up.ticks, POWERUP_LIFETIME_TICKS,
+            "it starts full-lived"
+        );
+    }
+
+    #[test]
+    fn at_most_two_power_ups_share_the_court() {
+        let mut state = playing();
+        state.spawn_ticks = 1;
+        for _ in 0..4 * TICK_RATE {
+            tick(&mut state, Input::neutral(), Input::neutral());
+        }
+        assert!(
+            state.power_ups.len() <= MAX_POWER_UPS,
+            "the court never holds more than the cap"
+        );
+    }
+
+    #[test]
+    fn a_paddle_power_up_drifts_toward_a_plane() {
+        let mut state = playing();
+        // Right of centre: the nearest plane is the right one, so it drifts
+        // right, toward the right paddle.
+        state.power_ups.push(PowerUp {
+            kind: PowerUpKind::PaddleLonger,
+            pos: Vec2 {
+                x: COURT_WIDTH / 2.0 + 4.0,
+                y: COURT_HEIGHT / 2.0,
+            },
+            ticks: POWERUP_LIFETIME_TICKS,
+        });
+        let before = state.power_ups[0].pos.x;
+        tick(&mut state, Input::neutral(), Input::neutral());
+        let after = state.power_ups[0].pos.x;
+        let step = PADDLE_POWERUP_DRIFT_SPEED / f64::from(TICK_RATE);
+        assert!(after > before, "right of centre, it drifts right");
+        assert!(
+            (after - before - step).abs() < 1e-9,
+            "it drifts at the drift speed"
+        );
+
+        // Left of centre: the nearest plane is the left one, so it drifts left.
+        state.power_ups[0].pos.x = COURT_WIDTH / 2.0 - 4.0;
+        let before = state.power_ups[0].pos.x;
+        tick(&mut state, Input::neutral(), Input::neutral());
+        let after = state.power_ups[0].pos.x;
+        assert!(after < before, "left of centre, it drifts left");
+    }
+
+    #[test]
+    fn a_ball_springs_a_ball_power_up() {
+        let mut state = playing();
+        let kind = PowerUpKind::ExtraBall;
+        state.power_ups.push(PowerUp {
+            kind,
+            pos: Vec2 {
+                x: COURT_WIDTH / 2.0,
+                y: COURT_HEIGHT / 2.0,
+            },
+            ticks: POWERUP_LIFETIME_TICKS,
+        });
+        state.balls[0].pos = Vec2 {
+            x: COURT_WIDTH / 2.0,
+            y: COURT_HEIGHT / 2.0,
+        };
+        state.balls[0].vel = Vec2 { x: 0.0, y: 0.0 };
+        let balls_before = state.balls.len();
+        tick(&mut state, Input::neutral(), Input::neutral());
+        assert_eq!(state.power_ups.len(), 0, "the power-up was consumed");
+        assert_eq!(
+            state.balls.len(),
+            balls_before + 1,
+            "extra ball joined the court"
+        );
+    }
+
+    #[test]
+    fn a_paddle_touches_a_paddle_power_up() {
+        let mut state = playing();
+        let paddle_y = COURT_HEIGHT / 2.0;
+        state.left_paddle.y = paddle_y;
+        state.power_ups.push(PowerUp {
+            kind: PowerUpKind::PaddleLonger,
+            pos: Vec2 {
+                x: PADDLE_INSET,
+                y: paddle_y,
+            },
+            ticks: POWERUP_LIFETIME_TICKS,
+        });
+        tick(&mut state, Input::neutral(), Input::neutral());
+        assert_eq!(state.power_ups.len(), 0, "the power-up was consumed");
+        assert_eq!(state.left_paddle.effects.len(), 1, "the effect landed");
+        assert_eq!(state.left_paddle.effects[0].kind, PowerUpKind::PaddleLonger);
+        assert!(state.left_paddle.height > PADDLE_HEIGHT, "the paddle grew");
+    }
+
+    #[test]
+    fn a_toxic_ball_curses_its_striker() {
+        let mut state = playing();
+        state.left_paddle.y = COURT_HEIGHT / 2.0;
+        state.balls[0].pos = Vec2 {
+            x: PADDLE_INSET + BALL_RADIUS + 0.01,
+            y: COURT_HEIGHT / 2.0,
+        };
+        state.balls[0].vel = Vec2 {
+            x: -BALL_SPEED,
+            y: 0.0,
+        };
+        state.balls[0].toxic_ticks = TOXIC_LIFETIME_TICKS;
+        tick(&mut state, Input::neutral(), Input::neutral());
+        let kinds: Vec<PowerUpKind> = state.left_paddle.effects.iter().map(|e| e.kind).collect();
+        assert!(kinds.contains(&PowerUpKind::PaddleSlower), "cursed slower");
+        assert!(
+            kinds.contains(&PowerUpKind::PaddleShorter),
+            "cursed smaller"
+        );
+    }
+
+    #[test]
+    fn a_wall_stops_the_ball_past_the_paddle() {
+        let mut state = playing();
+        apply_effect(&mut state.left_paddle, PowerUpKind::Wall);
+        // The ball travels left past the paddle's plane (the paddle is centred,
+        // the ball is low, so no paddle hit) toward the wall behind it.
+        state.balls[0].pos = Vec2 { x: 1.4, y: 1.0 };
+        state.balls[0].vel = Vec2 {
+            x: -BALL_SPEED,
+            y: 0.0,
+        };
+        for _ in 0..4 {
+            tick(&mut state, Input::neutral(), Input::neutral());
+        }
+        assert!(state.balls[0].vel.x > 0.0, "the wall bounced it back");
+        assert_eq!(state.score.left, 0, "no point was scored past the wall");
+        assert_eq!(state.score.right, 0, "no point was scored past the wall");
+    }
+
+    #[test]
+    fn only_the_last_ball_scores() {
+        let mut state = playing();
+        // Two balls: one is about to exit left, one stays in play.
+        state.balls[0].pos = Vec2 { x: -0.1, y: 1.0 };
+        state.balls[0].vel = Vec2 {
+            x: -BALL_SPEED,
+            y: 0.0,
+        };
+        state.balls.push(Ball {
+            pos: Vec2 {
+                x: COURT_WIDTH / 2.0,
+                y: COURT_HEIGHT / 2.0,
+            },
+            vel: Vec2 { x: 0.0, y: 0.0 },
+            toxic_ticks: 0,
+        });
+        tick(&mut state, Input::neutral(), Input::neutral());
+        assert_eq!(state.score.left, 0, "an earlier exit scores nothing");
+        assert_eq!(state.score.right, 0, "an earlier exit scores nothing");
+        assert_eq!(state.balls.len(), 1, "the exited ball vanished");
+    }
+
+    #[test]
+    fn the_last_ball_exit_scores() {
+        let mut state = playing();
+        state.balls[0].pos = Vec2 { x: -0.1, y: 1.0 };
+        state.balls[0].vel = Vec2 {
+            x: -BALL_SPEED,
+            y: 0.0,
+        };
+        tick(&mut state, Input::neutral(), Input::neutral());
+        assert_eq!(state.score.right, 1, "the last ball's exit scores");
+        assert_eq!(state.balls.len(), 1, "the court resets to one ball");
+    }
+
+    #[test]
+    fn a_toxic_ball_expires_and_respawns_if_it_was_last() {
+        let mut state = playing();
+        state.balls[0].toxic_ticks = 1;
+        tick(&mut state, Input::neutral(), Input::neutral());
+        assert_eq!(state.balls.len(), 1, "a fresh ball respawned");
+        assert_eq!(state.balls[0].toxic_ticks, 0, "the respawn is ordinary");
+        assert_ne!(state.balls[0].vel, Vec2 { x: 0.0, y: 0.0 }, "it is served");
+    }
+
+    #[test]
+    fn effects_expire_after_their_duration() {
+        let mut state = playing();
+        apply_effect(&mut state.left_paddle, PowerUpKind::PaddleLonger);
+        for _ in 0..EFFECT_TICKS {
+            tick(&mut state, Input::neutral(), Input::neutral());
+        }
+        assert!(
+            state.left_paddle.effects.is_empty(),
+            "the effect expired and was dropped"
+        );
+        assert_eq!(state.left_paddle.height, PADDLE_HEIGHT, "the height reset");
+    }
+
+    #[test]
+    fn re_collecting_refreshes_the_timer() {
+        let mut state = playing();
+        apply_effect(&mut state.left_paddle, PowerUpKind::PaddleLonger);
+        for _ in 0..EFFECT_TICKS / 2 {
+            tick(&mut state, Input::neutral(), Input::neutral());
+        }
+        apply_effect(&mut state.left_paddle, PowerUpKind::PaddleLonger);
+        for _ in 0..EFFECT_TICKS / 2 {
+            tick(&mut state, Input::neutral(), Input::neutral());
+        }
+        assert_eq!(
+            state.left_paddle.effects.len(),
+            1,
+            "re-collecting refreshed, not stacked"
+        );
+        assert!(
+            state.left_paddle.effects[0].ticks > 0,
+            "the refreshed timer is still running"
+        );
+    }
+
+    #[test]
+    fn ball_faster_speeds_up_every_ball() {
+        let mut state = playing();
+        state.balls[0].vel = Vec2 {
+            x: BALL_SPEED,
+            y: 0.0,
+        };
+        state.balls.push(Ball {
+            pos: centre(),
+            vel: Vec2 {
+                x: -BALL_SPEED,
+                y: 0.0,
+            },
+            toxic_ticks: 0,
+        });
+        let before: Vec<f64> = state.balls.iter().map(|b| b.vel.x.hypot(b.vel.y)).collect();
+        speed_up_all_balls(&mut state);
+        for (ball, speed) in state.balls.iter().zip(&before) {
+            let after = ball.vel.x.hypot(ball.vel.y);
+            assert!(after > *speed, "every ball sped up");
+            assert!(after <= MAX_BALL_SPEED, "the speed stays clamped");
+        }
+    }
+
+    #[test]
+    fn a_point_clears_the_court_of_power_ups() {
+        let mut state = playing();
+        state.power_ups.push(PowerUp {
+            kind: PowerUpKind::Wall,
+            pos: centre(),
+            ticks: POWERUP_LIFETIME_TICKS,
+        });
+        state.balls[0].pos = Vec2 { x: -0.1, y: 1.0 };
+        state.balls[0].vel = Vec2 {
+            x: -BALL_SPEED,
+            y: 0.0,
+        };
+        tick(&mut state, Input::neutral(), Input::neutral());
+        assert!(state.power_ups.is_empty(), "the point cleared the court");
+    }
+
+    #[test]
+    fn the_rng_is_deterministic_and_bounded() {
+        let mut a = 12345u64;
+        let mut b = 12345u64;
+        for _ in 0..16 {
+            assert_eq!(rng_step(&mut a), rng_step(&mut b), "the seed replays");
+        }
+        for _ in 0..64 {
+            let value = rng_unit(&mut a);
+            assert!((0.0..1.0).contains(&value), "unit stays in [0, 1)");
+        }
+        for _ in 0..64 {
+            let value = rng_range(&mut a, 360, 540);
+            assert!(
+                (SPAWN_MIN_TICKS..=SPAWN_MAX_TICKS).contains(&value),
+                "range holds"
+            );
+        }
+    }
+
+    #[test]
+    fn a_zero_seed_does_not_stick() {
+        // Zero is xorshift's fixed point; the seed mask must defeat it.
+        let state = GameState::with_seed(0);
+        assert_ne!(state.spawn_rng, 0, "the seed is masked nonzero");
     }
 }

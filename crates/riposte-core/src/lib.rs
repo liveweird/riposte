@@ -13,4 +13,6 @@ pub mod state;
 pub use cpu::{Cpu, Difficulty};
 pub use input::Input;
 pub use sim::tick;
-pub use state::{Ball, GameState, MatchStatus, Paddle, Score, Vec2};
+pub use state::{
+    ActiveEffect, Ball, GameState, MatchStatus, Paddle, PowerUp, PowerUpKind, Score, Vec2,
+};

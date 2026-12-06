@@ -33,6 +33,17 @@ impl Game {
         }
     }
 
+    /// A fresh match seeded for spawning: the browser hotseat seeds from
+    /// `Math.random`, so the power-up pattern differs between matches while a
+    /// given seed still replays the same match. The core masks a zero seed, so
+    /// zero cannot stick.
+    #[must_use]
+    pub fn with_seed(seed: u64) -> Self {
+        Self {
+            state: GameState::with_seed(seed),
+        }
+    }
+
     /// Serve the ball toward `serve_right` and begin play.
     pub fn start(&mut self, serve_right: bool) {
         self.state.start(serve_right);

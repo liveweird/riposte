@@ -48,11 +48,14 @@ pub struct Shared {
 
 impl Shared {
     /// Build the shared state together with a broadcast channel for snapshots.
+    ///
+    /// The match is seeded from the wall clock, so consecutive matches spawn
+    /// different power-up patterns (ADR 0013).
     #[must_use]
     pub fn new() -> Arc<Self> {
         let (events, _) = broadcast::channel(SNAPSHOT_CAPACITY);
         Arc::new(Self {
-            state: Mutex::new(GameState::new()),
+            state: Mutex::new(GameState::with_seed(fresh_seed())),
             inputs: Mutex::new([Input::neutral(); PLAYER_SLOTS]),
             slots: Mutex::new([false; PLAYER_SLOTS]),
             cpu: Mutex::new(None),
@@ -172,10 +175,10 @@ async fn seat_cpu(shared: &Shared, player: usize, difficulty: Difficulty) -> boo
     true
 }
 
-/// A fresh seed per CPU match, so the aim error varies between matches —
-/// while a single match still replays deterministically from its seed (the
-/// rule the local mode followed, ADR 0008). The core masks a zero seed, so
-/// the clock's edge case cannot stick.
+/// A fresh seed per match, so the power-up pattern and the CPU's aim error
+/// vary between matches — while a single match still replays deterministically
+/// from its seed (the rule the local mode followed, ADR 0008). The core masks
+/// a zero seed, so the clock's edge case cannot stick.
 fn fresh_seed() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -225,7 +228,7 @@ async fn on_disconnect(shared: &Shared, player: usize) {
         shared.slots.lock().await[1] = false;
         *shared.cpu.lock().await = None;
     }
-    *shared.state.lock().await = GameState::new();
+    *shared.state.lock().await = GameState::with_seed(fresh_seed());
 }
 
 /// Apply one client message. Returns `true` to disconnect the player.

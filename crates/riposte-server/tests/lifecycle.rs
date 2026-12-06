@@ -108,7 +108,10 @@ async fn the_match_starts_when_the_second_player_joins() {
     let ServerMessage::Snapshot { state } = message else {
         unreachable!("predicate only matches snapshots")
     };
-    assert!(state.ball.vel.x > 0.0, "serves toward the second joiner");
+    assert!(
+        state.balls[0].vel.x > 0.0,
+        "serves toward the second joiner"
+    );
 }
 
 #[tokio::test]
@@ -187,7 +190,10 @@ async fn a_cpu_join_starts_a_match_with_the_server_policy() {
     let ServerMessage::Snapshot { state } = message else {
         unreachable!("predicate only matches snapshots")
     };
-    assert!(state.ball.vel.x < 0.0, "the serve goes toward the human");
+    assert!(
+        state.balls[0].vel.x < 0.0,
+        "the serve goes toward the human"
+    );
 }
 
 #[tokio::test]

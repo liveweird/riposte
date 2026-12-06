@@ -6,24 +6,24 @@ import { matchState } from "./fixture";
 describe("deriveEvents", () => {
   it("reports a left paddle hit when horizontal travel reverses", () => {
     const events = deriveEvents(
-      matchState({ ball: { pos: { x: 1.4, y: 9 }, vel: { x: -16, y: 4 } } }),
-      matchState({ ball: { pos: { x: 1.4, y: 9 }, vel: { x: 15, y: -6 } } }),
+      matchState({ balls: [{ pos: { x: 1.4, y: 9 }, vel: { x: -16, y: 4 }, toxic_ticks: 0 }] }),
+      matchState({ balls: [{ pos: { x: 1.4, y: 9 }, vel: { x: 15, y: -6 }, toxic_ticks: 0 }] }),
     );
     expect(events).toEqual([{ kind: "paddle-hit", side: "left", at: { x: 1.4, y: 9 } }]);
   });
 
   it("reports a right paddle hit", () => {
     const events = deriveEvents(
-      matchState({ ball: { pos: { x: 30.6, y: 9 }, vel: { x: 16, y: -4 } } }),
-      matchState({ ball: { pos: { x: 30.6, y: 9 }, vel: { x: -15, y: 6 } } }),
+      matchState({ balls: [{ pos: { x: 30.6, y: 9 }, vel: { x: 16, y: -4 }, toxic_ticks: 0 }] }),
+      matchState({ balls: [{ pos: { x: 30.6, y: 9 }, vel: { x: -15, y: 6 }, toxic_ticks: 0 }] }),
     );
     expect(events).toEqual([{ kind: "paddle-hit", side: "right", at: { x: 30.6, y: 9 } }]);
   });
 
   it("reports a wall bounce when only vertical travel reverses", () => {
     const events = deriveEvents(
-      matchState({ ball: { pos: { x: 16, y: 0.4 }, vel: { x: 16, y: 8 } } }),
-      matchState({ ball: { pos: { x: 16, y: 0.4 }, vel: { x: 16, y: -8 } } }),
+      matchState({ balls: [{ pos: { x: 16, y: 0.4 }, vel: { x: 16, y: 8 }, toxic_ticks: 0 }] }),
+      matchState({ balls: [{ pos: { x: 16, y: 0.4 }, vel: { x: 16, y: -8 }, toxic_ticks: 0 }] }),
     );
     expect(events).toEqual([{ kind: "wall-bounce", at: { x: 16, y: 0.4 } }]);
   });
@@ -32,8 +32,8 @@ describe("deriveEvents", () => {
     // A rebound rewrites the whole velocity, so the y flip is part of the hit,
     // not a separate wall bounce.
     const events = deriveEvents(
-      matchState({ ball: { pos: { x: 1.4, y: 9 }, vel: { x: -16, y: -8 } } }),
-      matchState({ ball: { pos: { x: 1.4, y: 9 }, vel: { x: 15, y: 8 } } }),
+      matchState({ balls: [{ pos: { x: 1.4, y: 9 }, vel: { x: -16, y: -8 }, toxic_ticks: 0 }] }),
+      matchState({ balls: [{ pos: { x: 1.4, y: 9 }, vel: { x: 15, y: 8 }, toxic_ticks: 0 }] }),
     );
     expect(events).toHaveLength(1);
     expect(events[0].kind).toBe("paddle-hit");
@@ -41,8 +41,14 @@ describe("deriveEvents", () => {
 
   it("reports the serve when the ball leaves rest", () => {
     const events = deriveEvents(
-      matchState({ ball: { pos: { x: 16, y: 9 }, vel: { x: 0, y: 0 } }, serve_ticks: 10 }),
-      matchState({ ball: { pos: { x: 16, y: 9 }, vel: { x: 16, y: 0 } }, serve_ticks: 0 }),
+      matchState({
+        balls: [{ pos: { x: 16, y: 9 }, vel: { x: 0, y: 0 }, toxic_ticks: 0 }],
+        serve_ticks: 10,
+      }),
+      matchState({
+        balls: [{ pos: { x: 16, y: 9 }, vel: { x: 16, y: 0 }, toxic_ticks: 0 }],
+        serve_ticks: 0,
+      }),
     );
     // Rest -> motion is exact: only the serve starts the ball.
     expect(events).toEqual([{ kind: "serve" }]);
@@ -51,11 +57,11 @@ describe("deriveEvents", () => {
   it("reports a point for the scoring side, at the edge the ball left", () => {
     const events = deriveEvents(
       matchState({
-        ball: { pos: { x: -0.1, y: 3 }, vel: { x: -16, y: 0 } },
+        balls: [{ pos: { x: -0.1, y: 3 }, vel: { x: -16, y: 0 }, toxic_ticks: 0 }],
         score: { left: 0, right: 0 },
       }),
       matchState({
-        ball: { pos: { x: 16, y: 9 }, vel: { x: 0, y: 0 } },
+        balls: [{ pos: { x: 16, y: 9 }, vel: { x: 0, y: 0 }, toxic_ticks: 0 }],
         score: { left: 1, right: 0 },
       }),
     );
@@ -66,11 +72,11 @@ describe("deriveEvents", () => {
   it("reports a conceded point at the left edge", () => {
     const events = deriveEvents(
       matchState({
-        ball: { pos: { x: 32.1, y: 5 }, vel: { x: 16, y: 0 } },
+        balls: [{ pos: { x: 32.1, y: 5 }, vel: { x: 16, y: 0 }, toxic_ticks: 0 }],
         score: { left: 0, right: 0 },
       }),
       matchState({
-        ball: { pos: { x: 16, y: 9 }, vel: { x: 0, y: 0 } },
+        balls: [{ pos: { x: 16, y: 9 }, vel: { x: 0, y: 0 }, toxic_ticks: 0 }],
         score: { left: 0, right: 1 },
       }),
     );
@@ -85,12 +91,139 @@ describe("deriveEvents", () => {
     // The point's velocity reset overwrites the bounce's signature — a
     // documented limitation; the score burst covers the moment.
     const events = deriveEvents(
-      matchState({ ball: { pos: { x: -0.2, y: 0.5 }, vel: { x: -16, y: -8 } } }),
+      matchState({ balls: [{ pos: { x: -0.2, y: 0.5 }, vel: { x: -16, y: -8 }, toxic_ticks: 0 }] }),
       matchState({
-        ball: { pos: { x: 16, y: 9 }, vel: { x: 0, y: 0 } },
+        balls: [{ pos: { x: 16, y: 9 }, vel: { x: 0, y: 0 }, toxic_ticks: 0 }],
         score: { left: 1, right: 0 },
       }),
     );
     expect(events).toEqual([{ kind: "score", scorer: "left", at: { x: COURT_WIDTH, y: 0.5 } }]);
+  });
+
+  // --- Milestone 6: multi-ball inference (ADR 0013) ---
+
+  it("reports each ball's rebound in multi-ball play", () => {
+    const events = deriveEvents(
+      matchState({
+        balls: [
+          { pos: { x: 1.4, y: 9 }, vel: { x: -16, y: 0 }, toxic_ticks: 0 },
+          { pos: { x: 30.6, y: 5 }, vel: { x: 16, y: 0 }, toxic_ticks: 0 },
+        ],
+      }),
+      matchState({
+        balls: [
+          { pos: { x: 1.4, y: 9 }, vel: { x: 15, y: 0 }, toxic_ticks: 0 },
+          { pos: { x: 30.6, y: 5 }, vel: { x: -15, y: 0 }, toxic_ticks: 0 },
+        ],
+      }),
+    );
+    expect(events).toEqual([
+      { kind: "paddle-hit", side: "left", at: { x: 1.4, y: 9 } },
+      { kind: "paddle-hit", side: "right", at: { x: 30.6, y: 5 } },
+    ]);
+  });
+
+  it("stays silent for a ball spawned this tick", () => {
+    // An extra or toxic ball joins at centre with no predecessor in reach:
+    // it has no history to diff, so it fires nothing. Its velocity is chosen
+    // so a bogus match against the continuing ball would read as a paddle
+    // hit — the reach gate is what keeps it silent.
+    const events = deriveEvents(
+      matchState({
+        tick: 100,
+        balls: [{ pos: { x: 20, y: 9 }, vel: { x: 16, y: 0 }, toxic_ticks: 0 }],
+      }),
+      matchState({
+        tick: 101,
+        balls: [
+          { pos: { x: 20.6, y: 9 }, vel: { x: 16, y: 0 }, toxic_ticks: 0 },
+          { pos: { x: 16, y: 9 }, vel: { x: -16, y: 0 }, toxic_ticks: 600 },
+        ],
+      }),
+    );
+    expect(events).toEqual([]);
+  });
+
+  it("matches across a multi-tick gap", () => {
+    // A slow frame can run several ticks between renders: the match reach
+    // scales with the tick gap, so the rebound is still reported.
+    const before = matchState({
+      tick: 100,
+      balls: [{ pos: { x: 1.4, y: 9 }, vel: { x: -16, y: 0 }, toxic_ticks: 0 }],
+    });
+    const after = matchState({
+      tick: 103,
+      balls: [{ pos: { x: 2.5, y: 9 }, vel: { x: 15, y: 0 }, toxic_ticks: 0 }],
+    });
+    const events = deriveEvents(before, after);
+    expect(events).toEqual([{ kind: "paddle-hit", side: "left", at: { x: 2.5, y: 9 } }]);
+  });
+
+  it("puts the score burst at the ball nearest the edge it left", () => {
+    // Two balls on court; the one nearest the right edge is the one that
+    // exited when the point was scored.
+    const events = deriveEvents(
+      matchState({
+        balls: [
+          { pos: { x: 10, y: 2 }, vel: { x: -16, y: 0 }, toxic_ticks: 0 },
+          { pos: { x: 31.9, y: 7 }, vel: { x: 16, y: 0 }, toxic_ticks: 0 },
+        ],
+        score: { left: 0, right: 0 },
+      }),
+      matchState({
+        balls: [{ pos: { x: 16, y: 9 }, vel: { x: 0, y: 0 }, toxic_ticks: 0 }],
+        score: { left: 1, right: 0 },
+      }),
+    );
+    expect(events).toEqual([{ kind: "score", scorer: "left", at: { x: COURT_WIDTH, y: 7 } }]);
+  });
+
+  // --- Milestone 6: the spring (ADR 0013) ---
+
+  it("reports a collected power-up, bursting where it stood", () => {
+    // The gem is gone with time left on its timer and no point on the tick:
+    // it was collected.
+    const events = deriveEvents(
+      matchState({ power_ups: [{ kind: "paddle_longer", pos: { x: 12, y: 6 }, ticks: 700 }] }),
+      matchState(),
+    );
+    expect(events).toEqual([{ kind: "collected", at: { x: 12, y: 6 } }]);
+  });
+
+  it("stays silent when a power-up expires untouched", () => {
+    // The sim retires an expired power-up before the collection check runs,
+    // so its last snapshot shows its timer spent — the two vanishings are
+    // told apart exactly.
+    const events = deriveEvents(
+      matchState({ power_ups: [{ kind: "wall", pos: { x: 20, y: 9 }, ticks: 1 }] }),
+      matchState(),
+    );
+    expect(events).toEqual([]);
+  });
+
+  it("stays silent when the point cleared the court", () => {
+    // The court-clear rides the point's tick; the score burst covers it.
+    const events = deriveEvents(
+      matchState({
+        power_ups: [{ kind: "extra_ball", pos: { x: 14, y: 8 }, ticks: 500 }],
+        score: { left: 0, right: 0 },
+      }),
+      matchState({ score: { left: 1, right: 0 } }),
+    );
+    expect(events).toEqual([{ kind: "score", scorer: "left", at: { x: COURT_WIDTH, y: 9 } }]);
+  });
+
+  it("matches a power-up that is still on court", () => {
+    // The same kind at (nearly) the same place survived the tick: nothing
+    // was collected.
+    const events = deriveEvents(
+      matchState({
+        power_ups: [{ kind: "paddle_faster", pos: { x: 12, y: 6 }, ticks: 700 }],
+      }),
+      matchState({
+        power_ups: [{ kind: "paddle_faster", pos: { x: 12, y: 6 }, ticks: 699 }],
+      }),
+    );
+    expect(events).toEqual([]);
   });
 });

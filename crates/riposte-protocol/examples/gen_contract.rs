@@ -5,7 +5,9 @@
 //! `make contract`; CI fails if regenerating the committed file changes it.
 
 use riposte_core::Difficulty;
-use riposte_core::state::{Ball, GameState, MatchStatus, Paddle, Score, Vec2};
+use riposte_core::state::{
+    ActiveEffect, Ball, GameState, MatchStatus, Paddle, PowerUp, PowerUpKind, Score, Vec2,
+};
 use riposte_protocol::{ClientMessage, ServerMessage};
 use ts_rs::{Config, TS};
 
@@ -24,6 +26,9 @@ fn main() {
     // cross-file imports, which is what a single-file contract needs.
     for def in [
         Vec2::decl(&cfg),
+        PowerUpKind::decl(&cfg),
+        ActiveEffect::decl(&cfg),
+        PowerUp::decl(&cfg),
         Ball::decl(&cfg),
         Paddle::decl(&cfg),
         Score::decl(&cfg),

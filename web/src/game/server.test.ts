@@ -20,12 +20,15 @@ const { calls, FakeGame } = vi.hoisted(() => {
       return JSON.stringify({
         tick: calls.ticked.length,
         status: "Playing",
-        ball: { pos: { x: 16, y: 9 }, vel: { x: 16, y: 0 } },
-        left_paddle: { y: 9 },
-        right_paddle: { y: 9 },
+        balls: [{ pos: { x: 16, y: 9 }, vel: { x: 16, y: 0 }, toxic_ticks: 0 }],
+        left_paddle: { y: 9, height: 4, effects: [] },
+        right_paddle: { y: 9, height: 4, effects: [] },
         score: { left: 0, right: 0 },
         serve_ticks: 0,
         serve_right: true,
+        power_ups: [],
+        spawn_ticks: 400,
+        spawn_rng: 1,
       });
     }
     free(): void {
@@ -46,12 +49,15 @@ import { ServerMatch } from "./server";
 const snapshot = (): GameState => ({
   tick: 7,
   status: "Playing",
-  ball: { pos: { x: 16, y: 9 }, vel: { x: 16, y: 0 } },
-  left_paddle: { y: 9 },
-  right_paddle: { y: 9 },
+  balls: [{ pos: { x: 16, y: 9 }, vel: { x: 16, y: 0 }, toxic_ticks: 0 }],
+  left_paddle: { y: 9, height: 4, effects: [] },
+  right_paddle: { y: 9, height: 4, effects: [] },
   score: { left: 0, right: 0 },
   serve_ticks: 0,
   serve_right: true,
+  power_ups: [],
+  spawn_ticks: 400,
+  spawn_rng: 1,
 });
 
 describe("ServerMatch", () => {

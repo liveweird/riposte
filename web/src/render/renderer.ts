@@ -51,7 +51,11 @@ export class Renderer {
       this.#onEvents?.(events);
     }
     this.#previous = state;
-    this.#effects.trackBall(state.ball.pos.x, state.ball.pos.y);
+    // Every ball lays its own trail: with several on court (ADR 0013) the
+    // court's motion is the whole court's motion.
+    for (const ball of state.balls) {
+      this.#effects.trackBall(ball.pos.x, ball.pos.y);
+    }
     this.#effects.update(dt);
 
     this.#scene.sync(state, this.#effects);

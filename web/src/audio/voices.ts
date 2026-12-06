@@ -20,6 +20,8 @@ const SERVE: Voice = { wave: "sine", freq: 240, glide: 480, duration: 0.14, gain
 const PADDLE_HIT: Voice = { wave: "triangle", freq: 190, glide: 130, duration: 0.1, gain: 0.5 };
 const WALL_BOUNCE: Voice = { wave: "sine", freq: 540, duration: 0.05, gain: 0.3 };
 const SCORE: Voice = { wave: "triangle", freq: 330, glide: 660, duration: 0.4, gain: 0.45 };
+// The spring: a quick rising chirp — the court handing something over.
+const COLLECT: Voice = { wave: "sine", freq: 440, glide: 880, duration: 0.12, gain: 0.3 };
 
 /**
  * The voice for one derived event.
@@ -38,5 +40,7 @@ export function voiceFor(event: GameEvent): Voice {
       return WALL_BOUNCE;
     case "score":
       return SCORE;
+    case "collected":
+      return COLLECT;
   }
 }

@@ -26,7 +26,10 @@ fn a_fresh_game_is_waiting_and_centred() {
     assert_eq!(value["tick"], 0);
     assert_eq!(value["score"]["left"], 0);
     assert_eq!(value["score"]["right"], 0);
-    assert!((number(&value, &["ball", "pos", "x"]) - 16.0).abs() < 1e-9);
+    let x = value["balls"][0]["pos"]["x"]
+        .as_f64()
+        .expect("the ball's x is a number");
+    assert!((x - 16.0).abs() < 1e-9);
 }
 
 #[test]
@@ -53,20 +56,28 @@ fn state_json_matches_the_server_snapshot_shape() {
     assert_eq!(
         keys,
         [
-            "ball",
+            "balls",
             "left_paddle",
+            "power_ups",
             "right_paddle",
             "score",
             "serve_right",
             "serve_ticks",
+            "spawn_rng",
+            "spawn_ticks",
             "status",
             "tick"
         ]
     );
-    assert!(value["ball"]["pos"].is_object());
-    assert!(value["ball"]["vel"].is_object());
+    assert!(value["balls"].is_array());
+    assert!(value["balls"][0]["pos"].is_object());
+    assert!(value["balls"][0]["vel"].is_object());
+    assert!(value["balls"][0]["toxic_ticks"].is_number());
     assert!(value["left_paddle"]["y"].is_number());
+    assert!(value["left_paddle"]["height"].is_number());
+    assert!(value["left_paddle"]["effects"].is_array());
     assert!(value["right_paddle"]["y"].is_number());
+    assert!(value["power_ups"].is_array());
 }
 
 #[test]
@@ -75,7 +86,10 @@ fn start_serves_right_and_ticks_advance_the_simulation() {
     game.start(true);
     let value = parse(&game.state_json());
     assert_eq!(value["status"].as_str(), Some("Playing"));
-    assert!(number(&value, &["ball", "vel", "x"]) > 0.0, "serves right");
+    let vx = value["balls"][0]["vel"]["x"]
+        .as_f64()
+        .expect("the ball's velocity is a number");
+    assert!(vx > 0.0, "serves right");
     for _ in 0..60 {
         game.tick(false, false, false, false);
     }
@@ -83,7 +97,10 @@ fn start_serves_right_and_ticks_advance_the_simulation() {
     assert_eq!(value["tick"], 60);
     // One second of play: the ball has travelled and bounced off the right
     // paddle, but is still right of centre.
-    assert!(number(&value, &["ball", "pos", "x"]) > 16.0);
+    let x = value["balls"][0]["pos"]["x"]
+        .as_f64()
+        .expect("the ball's x is a number");
+    assert!(x > 16.0);
 }
 
 #[test]
@@ -149,4 +166,21 @@ fn a_deterministic_match_reaches_finished() {
         }
         assert!(ticks < 60 * 60 * 10, "match must finish");
     }
+}
+
+#[test]
+fn with_seed_replays_the_same_match() {
+    // The same seed replays the same match — power-up spawns included — while
+    // a different seed diverges. This is what lets the hotseat seed from
+    // `Math.random` and still keep a match replayable.
+    let run = |seed: u64| {
+        let mut game = Game::with_seed(seed);
+        game.start(true);
+        for _ in 0..600 {
+            game.tick(false, false, false, false);
+        }
+        game.state_json()
+    };
+    assert_eq!(run(7), run(7), "the same seed replays");
+    assert_ne!(run(7), run(8), "a different seed diverges");
 }

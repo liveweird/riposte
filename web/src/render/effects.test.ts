@@ -5,6 +5,7 @@ import type { GameEvent } from "./events";
 const hit: GameEvent = { kind: "paddle-hit", side: "left", at: { x: 1.4, y: 9 } };
 const bounce: GameEvent = { kind: "wall-bounce", at: { x: 16, y: 0.4 } };
 const point: GameEvent = { kind: "score", scorer: "right", at: { x: 0, y: 9 } };
+const collect: GameEvent = { kind: "collected", at: { x: 12, y: 6 } };
 
 describe("Effects", () => {
   it("ages trail samples out", () => {
@@ -28,6 +29,18 @@ describe("Effects", () => {
     effects.fire(hit);
     expect(effects.particles.length).toBeGreaterThan(0);
     expect(effects.shake).toBeGreaterThan(0);
+  });
+
+  it("bursts on a collected power-up, without shaking the court", () => {
+    // The spring is the court's moment, not its earthquake.
+    const effects = new Effects();
+    effects.fire(collect);
+    expect(effects.particles.length).toBeGreaterThan(0);
+    for (const particle of effects.particles) {
+      expect(particle.x).toBe(collect.at.x);
+      expect(particle.y).toBe(collect.at.y);
+    }
+    expect(effects.shake).toBe(0);
   });
 
   it("spawns every particle at the event", () => {

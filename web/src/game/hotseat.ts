@@ -22,10 +22,15 @@ export class HotseatMatch {
     this.#game = game;
   }
 
-  /** Load the WASM core and create a fresh, unstarted match. */
+  /** Load the WASM core and create a fresh, unstarted match.
+   *
+   * The match is seeded from the browser's clock, so the power-up pattern
+   * differs between matches while a given seed still replays the same match
+   * (ADR 0013). */
   static async create(): Promise<HotseatMatch> {
     await init();
-    return new HotseatMatch(new Game());
+    const seed = BigInt(Math.floor(Math.random() * Number.MAX_SAFE_INTEGER));
+    return new HotseatMatch(Game.with_seed(seed));
   }
 
   /** Begin play, serving toward player 2 (the server's convention). */

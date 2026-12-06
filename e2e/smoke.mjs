@@ -46,11 +46,11 @@ async function connectWithRetry(url) {
 
 // The next message matching `predicate`; non-matching messages (the snapshot
 // flood) are ignored. Rejects on timeout, socket error, or close.
-function nextMessage(socket, predicate, label) {
+function nextMessage(socket, predicate, label, timeoutMs = MESSAGE_TIMEOUT_MS) {
   return new Promise((resolve, reject) => {
     const timer = setTimeout(
       () => reject(new Error(`FAIL: timeout waiting for ${label}`)),
-      MESSAGE_TIMEOUT_MS,
+      timeoutMs,
     );
     const settle = (error) => {
       clearTimeout(timer);
@@ -117,6 +117,13 @@ async function main() {
       typeof snapshot.state.score.right === "number",
     "snapshot carries the score shape",
   );
+  check(
+    Array.isArray(snapshot.state.balls) &&
+      Array.isArray(snapshot.state.power_ups) &&
+      typeof snapshot.state.spawn_ticks === "number" &&
+      typeof snapshot.state.spawn_rng === "number",
+    "snapshot carries the milestone-6 state shape",
+  );
   send(alice, { type: "ping", t: 42 });
   const pong = await nextMessage(alice, (m) => m.type === "pong", "pong");
   check(pong.t === 42, "ping round-trips as pong");
@@ -126,7 +133,7 @@ async function main() {
   const bobWelcome = await nextMessage(bob, (m) => m.type === "welcome", "second welcome");
   check(bobWelcome.player_id === 1, "second player is welcomed as player 2 (slot 1)");
   const playing = await nextMessage(alice, isPlaying, "match start");
-  check(playing.state.ball.vel.x > 0, "serve goes toward the second joiner");
+  check(playing.state.balls[0].vel.x > 0, "serve goes toward the second joiner");
 
   // Input from player 1 moves the left paddle; player 2 sees it too.
   send(alice, { type: "input", up: true, down: false });
@@ -145,12 +152,37 @@ async function main() {
     "first point",
   );
   check(scored.state.serve_ticks > 0, "a point is followed by a serve delay");
+  check(scored.state.power_ups.length === 0, "a point clears the court of power-ups");
   const served = await nextMessage(
     alice,
     (m) => isSnapshot(m) && m.state.serve_ticks === 0 && m.state.status === "Playing",
     "serve after the delay",
   );
-  check(served.state.ball.vel.x < 0, "the serve goes toward the player who conceded");
+  check(served.state.balls[0].vel.x < 0, "the serve goes toward the player who conceded");
+
+  // The spawn cadence: within ~9 seconds of live play a power-up appears,
+  // one of the eight kinds, sitting in the court and full-lived.
+  const spawned = await nextMessage(
+    alice,
+    (m) => isSnapshot(m) && m.state.power_ups.length > 0,
+    "power-up spawn",
+    15_000,
+  );
+  const powerUp = spawned.state.power_ups[0];
+  check(
+    [
+      "ball_faster",
+      "paddle_longer",
+      "paddle_shorter",
+      "paddle_faster",
+      "paddle_slower",
+      "extra_ball",
+      "wall",
+      "toxic_ball",
+    ].includes(powerUp.kind),
+    "the spawn is one of the eight kinds",
+  );
+  check(powerUp.ticks > 0, "the spawn starts full-lived");
 
   // The server is full: a third connection must not be welcomed.
   let thirdWelcomed = false;
@@ -172,7 +204,7 @@ async function main() {
   check(cpuWelcome.player_id === 0, "the CPU joiner is welcomed as player 1");
   send(cpuJoiner, { type: "join_cpu", difficulty: "medium" });
   const cpuPlaying = await nextMessage(cpuJoiner, isPlaying, "cpu match start");
-  check(cpuPlaying.state.ball.vel.x < 0, "the CPU match serves toward the human");
+  check(cpuPlaying.state.balls[0].vel.x < 0, "the CPU match serves toward the human");
   const cpuMoved = (m) => isSnapshot(m) && m.state.right_paddle.y !== 9;
   await nextMessage(cpuJoiner, cpuMoved, "cpu paddle movement");
   check(true, "the server CPU steers without any input");
