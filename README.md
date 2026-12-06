@@ -52,8 +52,8 @@ make wasm     # generate web/src/wasm bindings (gitignored build artifact)
 ```
 
 Web gates, from `web/`: `npm run check` (Biome), `npm run typecheck`,
-`npm run build`. Run `make wasm` once before the first web gate on a fresh
-clone — the client imports the generated bindings.
+`npm test` (unit tests), `npm run build`. Run `make wasm` once before the
+first web gate on a fresh clone — the client imports the generated bindings.
 
 Play locally without Docker: `cargo run -p riposte-server` plus
 `npm run dev` in `web/`. For the packaged deployment, see
