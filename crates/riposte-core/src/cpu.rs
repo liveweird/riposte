@@ -186,7 +186,7 @@ impl Cpu {
             PowerupSense::Wary | PowerupSense::Hunting => {
                 if drop.kind.positive() {
                     // A pickup: snatch it when this tier's hunting says so.
-                    self.hunt(state, &drop).then(|| drop.pos.y)
+                    self.hunt(state, &drop).then_some(drop.pos.y)
                 } else if drop_seconds(&drop) < DODGE_WINDOW {
                     // A trap is close: hold the ball's demand, but just clear
                     // of the drop's reach, so the paddle never springs it.
