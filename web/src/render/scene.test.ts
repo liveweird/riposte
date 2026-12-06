@@ -1,13 +1,59 @@
 import * as THREE from "three";
 import { describe, expect, it } from "vitest";
-import { BALL_RADIUS, COURT_HEIGHT, COURT_WIDTH, PADDLE_HEIGHT, PADDLE_INSET } from "../constants";
+import {
+  BALL_RADIUS,
+  BALL_SPEED,
+  COURT_HEIGHT,
+  COURT_WIDTH,
+  MAX_BALL_SPEED,
+  PADDLE_HEIGHT,
+  PADDLE_INSET,
+} from "../constants";
 import { Effects } from "./effects";
 import type { GameEvent } from "./events";
 import { matchState } from "./fixture";
-import { GameScene, WALL_HEIGHT, WALL_THICKNESS } from "./scene";
+import { GameScene, paddleLook, WALL_HEIGHT, WALL_THICKNESS } from "./scene";
 
 const ASPECT = 960 / 540;
 const point: GameEvent = { kind: "score", scorer: "right", at: { x: 0, y: 9 } };
+
+describe("paddleLook", () => {
+  it("leaves a plain paddle plain", () => {
+    const look = paddleLook([], 0);
+    expect(look.color).toBe(0xf5f5f5);
+    expect(look.opacity).toBe(1);
+    expect(look.emissiveIntensity).toBe(0);
+  });
+
+  it("freezes a slowed paddle: icy, semi-transparent", () => {
+    const look = paddleLook([{ kind: "paddle_slower", ticks: 100 }], 0);
+    expect(look.opacity).toBeLessThan(1);
+    expect(look.color).not.toBe(0xf5f5f5);
+  });
+
+  it("charges a sped-up paddle: hot and pulsing with the tick", () => {
+    const effect = { kind: "paddle_faster" as const, ticks: 100 };
+    const at = paddleLook([effect], 0);
+    const later = paddleLook([effect], 30);
+    expect(at.emissive).toBe(0xff7733);
+    expect(at.emissiveIntensity).not.toBe(later.emissiveIntensity);
+    // The pulse stays within its band.
+    for (let tick = 0; tick < 60; tick += 1) {
+      const intensity = paddleLook([effect], tick).emissiveIntensity;
+      expect(intensity).toBeGreaterThanOrEqual(0.5);
+      expect(intensity).toBeLessThanOrEqual(1);
+    }
+  });
+
+  it("tints the paddle with the gem hues of its other effects", () => {
+    const look = paddleLook([{ kind: "paddle_longer", ticks: 100 }], 0);
+    // The gem hue of paddle_longer is green; the tint leans that way.
+    const green = (look.emissive >> 8) & 0xff;
+    const red = (look.emissive >> 16) & 0xff;
+    expect(green).toBeGreaterThan(red);
+    expect(look.emissiveIntensity).toBeGreaterThan(0);
+  });
+});
 
 describe("GameScene", () => {
   it("builds headlessly with a perspective camera", () => {
@@ -71,6 +117,33 @@ describe("GameScene", () => {
     expect(scene.rightPaddle.scale.y).toBeCloseTo(0.6);
   });
 
+  it("dresses each paddle in the look its effects earn", () => {
+    const scene = new GameScene(ASPECT);
+    scene.sync(
+      matchState({
+        left_paddle: {
+          y: 9,
+          height: PADDLE_HEIGHT,
+          effects: [{ kind: "paddle_slower", ticks: 100 }],
+        },
+        right_paddle: {
+          y: 9,
+          height: PADDLE_HEIGHT,
+          effects: [{ kind: "paddle_faster", ticks: 100 }],
+        },
+      }),
+      new Effects(),
+    );
+    const left = scene.leftPaddle.material as THREE.MeshStandardMaterial;
+    const right = scene.rightPaddle.material as THREE.MeshStandardMaterial;
+    // The slowed paddle is frozen: semi-transparent and off-white.
+    expect(left.opacity).toBeLessThan(1);
+    expect(left.color.getHex()).not.toBe(0xf5f5f5);
+    // The sped-up paddle is charged: hot orange glow.
+    expect(right.emissive.getHex()).toBe(0xff7733);
+    expect(right.opacity).toBe(1);
+  });
+
   it("tints the toxic ball and hides surplus pool meshes", () => {
     const scene = new GameScene(ASPECT);
     scene.sync(
@@ -91,6 +164,54 @@ describe("GameScene", () => {
     expect(scene.balls).toHaveLength(2);
     expect(scene.balls[0].visible).toBe(true);
     expect(scene.balls[1].visible).toBe(false);
+  });
+
+  it("runs the ball hot with its speed", () => {
+    const scene = new GameScene(ASPECT);
+    // A ball at serve speed glows cool; one at top speed runs red-hot.
+    scene.sync(
+      matchState({
+        balls: [{ pos: { x: 16, y: 9 }, vel: { x: BALL_SPEED, y: 0 }, toxic_ticks: 0 }],
+      }),
+      new Effects(),
+    );
+    const cold = (scene.balls[0].material as THREE.MeshStandardMaterial).emissive.getHex();
+    scene.sync(
+      matchState({
+        balls: [{ pos: { x: 16, y: 9 }, vel: { x: MAX_BALL_SPEED, y: 0 }, toxic_ticks: 0 }],
+      }),
+      new Effects(),
+    );
+    const hot = (scene.balls[0].material as THREE.MeshStandardMaterial).emissive.getHex();
+    expect(cold).toBe(0x6688cc);
+    expect(hot).toBe(0xff5522);
+    // The glow's strength rises with the heat, too.
+    const intensity = (scene.balls[0].material as THREE.MeshStandardMaterial).emissiveIntensity;
+    expect(intensity).toBeGreaterThan(0.5);
+  });
+
+  it("drips poison from the toxic ball and no other", () => {
+    const scene = new GameScene(ASPECT);
+    scene.sync(
+      matchState({
+        tick: 10,
+        balls: [{ pos: { x: 16, y: 9 }, vel: { x: 0, y: 0 }, toxic_ticks: 600 }],
+      }),
+      new Effects(),
+    );
+    // One drip per cursed ball, falling below it and fading as they go.
+    expect(scene.drips).toHaveLength(5);
+    expect(scene.drips.every((drip) => drip.visible)).toBe(true);
+    for (const drip of scene.drips) {
+      expect(drip.position.y).toBeLessThan(9 - COURT_HEIGHT / 2);
+      const material = drip.material as THREE.MeshStandardMaterial;
+      expect(material.opacity).toBeGreaterThanOrEqual(0);
+      expect(material.opacity).toBeLessThanOrEqual(1);
+    }
+    // An ordinary ball drips nothing: the surplus hides, the pool stays.
+    scene.sync(matchState(), new Effects());
+    expect(scene.drips).toHaveLength(5);
+    expect(scene.drips.every((drip) => !drip.visible)).toBe(true);
   });
 
   it("places one glowing gem per power-up", () => {
@@ -126,39 +247,6 @@ describe("GameScene", () => {
     );
     expect(scene.leftWall.visible).toBe(true);
     expect(scene.rightWall.visible).toBe(false);
-  });
-
-  it("orbs one glowing orb per active effect, coloured by kind", () => {
-    const scene = new GameScene(ASPECT);
-    scene.sync(
-      matchState({
-        left_paddle: {
-          y: 9,
-          height: PADDLE_HEIGHT,
-          effects: [
-            { kind: "paddle_faster", ticks: 400 },
-            { kind: "wall", ticks: 400 },
-          ],
-        },
-      }),
-      new Effects(),
-    );
-    expect(scene.effectOrbs).toHaveLength(2);
-    // The orbs circle the left paddle at the orbit radius: its live half-
-    // height plus the gap (the scene's own tuning, pinned here).
-    const paddleX = PADDLE_INSET - COURT_WIDTH / 2;
-    const orbit = PADDLE_HEIGHT / 2 + 0.55;
-    for (const orb of scene.effectOrbs) {
-      expect(orb.visible).toBe(true);
-      expect(Math.hypot(orb.position.x - paddleX, orb.position.y)).toBeCloseTo(orbit, 5);
-    }
-    // The orb wears the colour of the effect it came from.
-    const material = scene.effectOrbs[0].material as THREE.MeshStandardMaterial;
-    expect(material.emissive.getHex()).toBe(0x44ccff); // paddle_faster
-    // An effect that expires takes its orb out of sight; the pool stays.
-    scene.sync(matchState(), new Effects());
-    expect(scene.effectOrbs).toHaveLength(2);
-    expect(scene.effectOrbs.every((orb) => !orb.visible)).toBe(true);
   });
 
   it("pulses the toxic ball and resets an ordinary one", () => {

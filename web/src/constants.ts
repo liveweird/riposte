@@ -8,6 +8,7 @@
 
 import {
   BALL_RADIUS,
+  BALL_SPEED,
   COURT_HEIGHT,
   COURT_WIDTH,
   MAX_BALL_SPEED,
@@ -21,6 +22,7 @@ import {
 
 export {
   BALL_RADIUS,
+  BALL_SPEED,
   COURT_HEIGHT,
   COURT_WIDTH,
   MAX_BALL_SPEED,

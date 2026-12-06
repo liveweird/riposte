@@ -1,15 +1,17 @@
 import * as THREE from "three";
 import {
   BALL_RADIUS,
+  BALL_SPEED,
   COURT_HEIGHT,
   COURT_WIDTH,
+  MAX_BALL_SPEED,
   PADDLE_HEIGHT,
   PADDLE_INSET,
   PADDLE_WIDTH,
   POWERUP_RADIUS,
   WALL_BEHIND,
 } from "../constants";
-import type { GameState, PowerUpKind } from "../protocol";
+import type { ActiveEffect, GameState, PowerUpKind } from "../protocol";
 import { type CloudPoint, type Effects, PARTICLE_MAX, TRAIL_MAX } from "./effects";
 
 // Scene geometry and camera tuning (rendering-only choices; the sim treats the
@@ -49,24 +51,108 @@ const POWERUP_COLORS: Record<PowerUpKind, number> = {
   toxic_ball: 0x77ff33,
 };
 const POWERUP_EMISSIVE_INTENSITY = 0.7;
-// The toxic ball's cursed look: sickly green, unmistakable at a glance.
+// The paddle's resting look (ADR 0013): the paddle wears its effects — a
+// slowed paddle freezes semi-transparent and icy, a sped-up one charges hot
+// orange and pulses, and everything else tints it with the gem hue it came
+// from. Size reads through the paddle's scale; the wall through its barrier.
+const PADDLE_COLOR = 0xf5f5f5;
+const FROST_COLOR = 0xa8d8f0;
+const FROST_MIX = 0.7;
+const FROST_OPACITY = 0.55;
+const CHARGE_COLOR = 0xff7733;
+const CHARGE_PULSE_RATE = 0.22;
+const CHARGE_MIN = 0.5;
+const CHARGE_SPAN = 0.5;
+const GLOW_INTENSITY = 0.45;
+// The toxic ball's cursed look: sickly green, unmistakable at a glance — and
+// it drips poison: a few drops fall from it as it travels, fading as they go.
 const TOXIC_COLOR = 0x77ff33;
 const TOXIC_EMISSIVE = 0x33aa11;
-// The toxic ball pulses while it lives: a scale swing driven by the match
-// tick, so the curse reads as "alive and dangerous" without a clock.
 const TOXIC_PULSE_AMPLITUDE = 0.12;
 const TOXIC_PULSE_RATE = 0.45;
-// Effect orbs (ADR 0013): one glowing orb per active effect, circling the
-// paddle it belongs to — the effect made visible, including the speed ones
-// a paddle's own body cannot show. The orbit hugs the paddle's live height
-// and turns with the match tick.
-const ORB_RADIUS = 0.22;
-const ORB_ORBIT_GAP = 0.55;
-const ORB_RATE = 0.08;
-const ORB_Z = PADDLE_DEPTH + 0.3;
+const DRIP_RADIUS = 0.1;
+const DRIPS_PER_BALL = 5;
+const DRIP_SPAN = 2.4;
+const DRIP_RATE = 0.05;
+// The ball runs hot with speed: at serve speed it glows a cool blue, and as
+// the rally accelerates toward the ceiling its glow heats toward red-hot.
+const HEAT_COLD = 0x6688cc;
+const HEAT_HOT = 0xff5522;
+const HEAT_BASE_INTENSITY = 0.5;
+const HEAT_SPAN_INTENSITY = 0.6;
 // The power-up wall: a translucent barrier behind the paddle's plane.
 const POWERUP_WALL_THICKNESS = 0.3;
 const POWERUP_WALL_COLOR = 0x8fb7dd;
+
+/** The look a paddle wears while its effects run: pure data, so the tests
+ * pin it without a scene. */
+export interface PaddleLook {
+  /** Body colour. */
+  color: number;
+  /** Emissive tint. */
+  emissive: number;
+  /** Emissive strength: `0` is a plain paddle. */
+  emissiveIntensity: number;
+  /** Body opacity: below `1` reads as frozen. */
+  opacity: number;
+}
+
+/** Mix two hex colours, weighted toward `b` by `t` in `[0, 1]`. */
+function mixColor(a: number, b: number, t: number): number {
+  const channel = (shift: number) =>
+    Math.round(((a >> shift) & 0xff) * (1 - t) + ((b >> shift) & 0xff) * t);
+  return (channel(16) << 16) | (channel(8) << 8) | channel(0);
+}
+
+/** The average gem hue of the running effects: one tint that reads as
+ * "something is running" without inventing a colour per combination. */
+function gemTint(effects: readonly ActiveEffect[]): number {
+  if (effects.length === 0) {
+    return 0x000000;
+  }
+  let red = 0;
+  let green = 0;
+  let blue = 0;
+  for (const effect of effects) {
+    const hue = POWERUP_COLORS[effect.kind];
+    red += (hue >> 16) & 0xff;
+    green += (hue >> 8) & 0xff;
+    blue += hue & 0xff;
+  }
+  const count = effects.length;
+  return (
+    ((Math.round(red / count) << 16) |
+      (Math.round(green / count) << 8) |
+      Math.round(blue / count)) >>>
+    0
+  );
+}
+
+/**
+ * What a paddle looks like while its effects run: frozen when slowed, charged
+ * when sped up, tinted with the gem hues of everything else. Pure — effects
+ * and tick in, look out — so the tests pin it without a scene.
+ */
+export function paddleLook(effects: readonly ActiveEffect[], tick: number): PaddleLook {
+  const slowed = effects.some((effect) => effect.kind === "paddle_slower");
+  const charged = effects.some((effect) => effect.kind === "paddle_faster");
+  let color = PADDLE_COLOR;
+  let opacity = 1;
+  let emissive = gemTint(effects);
+  let emissiveIntensity = effects.length === 0 ? 0 : GLOW_INTENSITY;
+  if (slowed) {
+    color = mixColor(PADDLE_COLOR, FROST_COLOR, FROST_MIX);
+    opacity = FROST_OPACITY;
+  }
+  if (charged) {
+    // The charge is the dominant signal: it owns the glow, pulsing with the
+    // match tick so a charged paddle never sits still in its look.
+    emissive = CHARGE_COLOR;
+    const pulse = 0.5 + 0.5 * Math.sin(tick * CHARGE_PULSE_RATE);
+    emissiveIntensity = CHARGE_MIN + CHARGE_SPAN * pulse;
+  }
+  return { color, emissive, emissiveIntensity, opacity };
+}
 
 /**
  * The 3D court: geometry, materials, lights, and the slight-tilt perspective
@@ -79,10 +165,11 @@ const POWERUP_WALL_COLOR = 0x8fb7dd;
  * makes the scene and the camera fit unit-testable.
  *
  * Milestone 6 made the state multi-entity (ADR 0013): the ball is a pool of
- * meshes (one per ball, toxic ones tinted), power-ups are a pool of glowing
- * gems coloured by kind, and each paddle can raise a wall behind its plane.
- * Pools grow on demand and hide their surplus, so the court stays sane under
- * any number of balls.
+ * meshes (toxic ones tinted and dripping, every ball running hot with its
+ * speed), power-ups are a pool of glowing gems coloured by kind, each paddle
+ * wears its effects as its own look, and each paddle can raise a wall behind
+ * its plane. Pools grow on demand and hide their surplus, so the court stays
+ * sane under any number of balls.
  */
 export class GameScene {
   readonly scene: THREE.Scene;
@@ -91,7 +178,7 @@ export class GameScene {
   readonly rightPaddle: THREE.Mesh;
   readonly balls: THREE.Mesh[] = [];
   readonly powerUps: THREE.Mesh[] = [];
-  readonly effectOrbs: THREE.Mesh[] = [];
+  readonly drips: THREE.Mesh[] = [];
   readonly leftWall: THREE.Mesh;
   readonly rightWall: THREE.Mesh;
   readonly trail: THREE.Points;
@@ -124,13 +211,10 @@ export class GameScene {
     this.scene.add(this.#courtFloor(), this.#backdrop(), this.#walls(), this.#centerLine());
 
     const paddleGeometry = new THREE.BoxGeometry(PADDLE_WIDTH, PADDLE_HEIGHT, PADDLE_DEPTH);
-    const paddleMaterial = new THREE.MeshStandardMaterial({
-      color: 0xf5f5f5,
-      roughness: 0.35,
-      metalness: 0.1,
-    });
-    this.leftPaddle = new THREE.Mesh(paddleGeometry, paddleMaterial);
-    this.rightPaddle = new THREE.Mesh(paddleGeometry, paddleMaterial);
+    // Each paddle owns its material: the look it wears is its own, and the
+    // frost's transparency never leaks between the two.
+    this.leftPaddle = new THREE.Mesh(paddleGeometry, this.#paddleMaterial());
+    this.rightPaddle = new THREE.Mesh(paddleGeometry, this.#paddleMaterial());
     this.leftPaddle.castShadow = true;
     this.rightPaddle.castShadow = true;
     this.scene.add(this.leftPaddle, this.rightPaddle);
@@ -174,10 +258,12 @@ export class GameScene {
       PADDLE_DEPTH / 2,
     );
     this.rightPaddle.scale.y = state.right_paddle.height / PADDLE_HEIGHT;
+    this.#applyPaddleLook(this.leftPaddle, state.left_paddle.effects, state.tick);
+    this.#applyPaddleLook(this.rightPaddle, state.right_paddle.effects, state.tick);
 
     this.#syncBalls(state, offsetX, offsetY);
     this.#syncPowerUps(state, offsetX, offsetY);
-    this.#syncEffectOrbs(state);
+    this.#syncDrips(state, offsetX, offsetY);
     this.#syncWalls(state);
 
     this.#fillCloud(this.trail, TRAIL_Z, effects.trail);
@@ -197,16 +283,39 @@ export class GameScene {
     }
   }
 
-  /** Place one mesh per ball; toxic balls wear their cursed tint. The pool
-   * grows on demand and hides its surplus, so any ball count stays sane. */
+  /** Dress one paddle in the look its effects earn, from the pure {@link
+   * paddleLook}. */
+  #applyPaddleLook(mesh: THREE.Mesh, effects: readonly ActiveEffect[], tick: number): void {
+    const look = paddleLook(effects, tick);
+    const material = mesh.material as THREE.MeshStandardMaterial;
+    material.color.setHex(look.color);
+    material.emissive.setHex(look.emissive);
+    material.emissiveIntensity = look.emissiveIntensity;
+    material.opacity = look.opacity;
+  }
+
+  #paddleMaterial(): THREE.MeshStandardMaterial {
+    return new THREE.MeshStandardMaterial({
+      color: PADDLE_COLOR,
+      roughness: 0.35,
+      metalness: 0.1,
+      // Always transparent so the frost needs no shader recompile; at opacity
+      // one the paddle still reads as solid.
+      transparent: true,
+    });
+  }
+
+  /** Place one mesh per ball; toxic balls wear their cursed look and run hot
+   * with speed. The pool grows on demand and hides its surplus, so any ball
+   * count stays sane. */
   #syncBalls(state: GameState, offsetX: number, offsetY: number): void {
     while (this.balls.length < state.balls.length) {
       const mesh = new THREE.Mesh(
         this.#ballGeometry,
         new THREE.MeshStandardMaterial({
           color: 0xffffff,
-          emissive: 0x6688cc,
-          emissiveIntensity: 0.5,
+          emissive: HEAT_COLD,
+          emissiveIntensity: HEAT_BASE_INTENSITY,
           roughness: 0.25,
         }),
       );
@@ -221,11 +330,19 @@ export class GameScene {
       const material = mesh.material as THREE.MeshStandardMaterial;
       const toxic = ball.toxic_ticks > 0;
       material.color.setHex(toxic ? TOXIC_COLOR : 0xffffff);
-      material.emissive.setHex(toxic ? TOXIC_EMISSIVE : 0x6688cc);
-      // The curse pulses; an ordinary ball stands still in its look.
-      mesh.scale.setScalar(
-        toxic ? 1 + TOXIC_PULSE_AMPLITUDE * Math.sin(state.tick * TOXIC_PULSE_RATE) : 1,
-      );
+      if (toxic) {
+        material.emissive.setHex(TOXIC_EMISSIVE);
+        material.emissiveIntensity = 0.6;
+        // The curse pulses; an ordinary ball stands still in its look.
+        mesh.scale.setScalar(1 + TOXIC_PULSE_AMPLITUDE * Math.sin(state.tick * TOXIC_PULSE_RATE));
+      } else {
+        // The rally's heat: serve speed glows cool, top speed runs red-hot.
+        const speed = Math.hypot(ball.vel.x, ball.vel.y);
+        const heat = clamp01((speed - BALL_SPEED) / (MAX_BALL_SPEED - BALL_SPEED));
+        material.emissive.setHex(mixColor(HEAT_COLD, HEAT_HOT, heat));
+        material.emissiveIntensity = HEAT_BASE_INTENSITY + HEAT_SPAN_INTENSITY * heat;
+        mesh.scale.setScalar(1);
+      }
     });
     for (let i = state.balls.length; i < this.balls.length; i += 1) {
       this.balls[i].visible = false;
@@ -262,52 +379,51 @@ export class GameScene {
     }
   }
 
+  /** Let the toxic balls drip: a fixed few drops fall from each cursed ball,
+   * staggered in phase and fading as they fall, driven by the match tick so
+   * the drip needs no clock of its own. The pool grows on demand and hides
+   * its surplus. */
+  #syncDrips(state: GameState, offsetX: number, offsetY: number): void {
+    let used = 0;
+    for (const ball of state.balls) {
+      if (ball.toxic_ticks === 0) {
+        continue;
+      }
+      for (let i = 0; i < DRIPS_PER_BALL; i += 1) {
+        while (this.drips.length <= used) {
+          const drip = new THREE.Mesh(
+            new THREE.SphereGeometry(DRIP_RADIUS, 8, 6),
+            new THREE.MeshStandardMaterial({
+              color: TOXIC_COLOR,
+              emissive: TOXIC_EMISSIVE,
+              transparent: true,
+            }),
+          );
+          this.drips.push(drip);
+          this.scene.add(drip);
+        }
+        const drip = this.drips[used];
+        drip.visible = true;
+        const fall = (state.tick * DRIP_RATE + (i / DRIPS_PER_BALL) * DRIP_SPAN) % DRIP_SPAN;
+        drip.position.set(
+          ball.pos.x - offsetX + Math.sin(i * 2.4) * 0.15,
+          ball.pos.y - offsetY - BALL_RADIUS - fall,
+          BALL_HEIGHT,
+        );
+        (drip.material as THREE.MeshStandardMaterial).opacity = 1 - fall / DRIP_SPAN;
+        used += 1;
+      }
+    }
+    for (let i = used; i < this.drips.length; i += 1) {
+      this.drips[i].visible = false;
+    }
+  }
+
   /** Raise or lower each paddle's wall: visible exactly while its paddle
    * carries the wall effect. */
   #syncWalls(state: GameState): void {
     this.leftWall.visible = state.left_paddle.effects.some((effect) => effect.kind === "wall");
     this.rightWall.visible = state.right_paddle.effects.some((effect) => effect.kind === "wall");
-  }
-
-  /** Circle one glowing orb per active effect around the paddle it belongs
-   * to — the effect made visible, coloured by kind like the gem it came
-   * from. The orbit hugs the paddle's live height and turns with the match
-   * tick; the pool grows on demand and hides its surplus. */
-  #syncEffectOrbs(state: GameState): void {
-    let used = 0;
-    for (const [paddle, paddleState] of [
-      [this.leftPaddle, state.left_paddle],
-      [this.rightPaddle, state.right_paddle],
-    ] as const) {
-      const count = paddleState.effects.length;
-      const orbit = paddleState.height / 2 + ORB_ORBIT_GAP;
-      paddleState.effects.forEach((effect, i) => {
-        while (this.effectOrbs.length <= used) {
-          const orb = new THREE.Mesh(
-            new THREE.SphereGeometry(ORB_RADIUS, 12, 8),
-            new THREE.MeshStandardMaterial({ roughness: 0.3, metalness: 0.1 }),
-          );
-          this.effectOrbs.push(orb);
-          this.scene.add(orb);
-        }
-        const orb = this.effectOrbs[used];
-        orb.visible = true;
-        const angle = state.tick * ORB_RATE + (i * 2 * Math.PI) / Math.max(count, 1);
-        orb.position.set(
-          paddle.position.x + Math.cos(angle) * orbit,
-          paddle.position.y + Math.sin(angle) * orbit,
-          ORB_Z,
-        );
-        const material = orb.material as THREE.MeshStandardMaterial;
-        material.color.setHex(POWERUP_COLORS[effect.kind]);
-        material.emissive.setHex(POWERUP_COLORS[effect.kind]);
-        material.emissiveIntensity = POWERUP_EMISSIVE_INTENSITY;
-        used += 1;
-      });
-    }
-    for (let i = used; i < this.effectOrbs.length; i += 1) {
-      this.effectOrbs[i].visible = false;
-    }
   }
 
   #powerUpWall(): THREE.Mesh {
@@ -405,4 +521,9 @@ export class GameScene {
     line.position.z = 0.03;
     return line;
   }
+}
+
+/** Clamp to `[0, 1]`. */
+function clamp01(value: number): number {
+  return Math.min(1, Math.max(0, value));
 }
