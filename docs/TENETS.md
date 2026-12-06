@@ -90,3 +90,4 @@ Current ADRs:
 - **0006** — Serve rules: a short hold after each point; rally pacing documented.
 - **0007** — The contract is generated from Rust and committed; CI fails on drift.
 - **0008** — CPU opponent: a local policy in the sim core, with difficulty tiers.
+- **0009** — Richer GFX: a slight-tilt 3D scene with renderer-side juice.

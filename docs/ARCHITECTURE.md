@@ -134,4 +134,7 @@ the core to fixed-point integers — the public contract and API stay the same.
 - **4a — CPU opponent:** done — a local vs-CPU mode driven by a deterministic
   policy in the sim core, with Easy/Medium/Hard tiers
   ([ADR 0008](./adr/0008-cpu-opponent.md)).
-- **4b — richer GFX (incl. 3D).**
+- **4b — richer GFX (incl. 3D):** done — a slight-tilt perspective 3D scene
+  with renderer-side juice (trail, particles, screen shake, score pop); the
+  sim and the contract are untouched
+  ([ADR 0009](./adr/0009-rich-gfx.md)).
