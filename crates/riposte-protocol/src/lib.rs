@@ -5,9 +5,10 @@
 
 use riposte_core::state::{GameState, Score};
 use serde::{Deserialize, Serialize};
+use ts_rs::TS;
 
 /// A message a client sends to the server.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ClientMessage {
     /// Ask to join a match.
@@ -21,7 +22,7 @@ pub enum ClientMessage {
 }
 
 /// A message the server sends to a client.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ServerMessage {
     /// Sent once after a successful join; carries the assigned identity.

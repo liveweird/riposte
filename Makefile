@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := help
-.PHONY: help check fmt fmt-check lint test build wasm smoke clean
+.PHONY: help check fmt fmt-check lint test build wasm contract smoke clean
 
 # Endpoint the smoke test drives; override for a non-default stack.
 WS_URL ?= ws://localhost:8000/ws
@@ -29,6 +29,12 @@ wasm: ## Build the WASM facade and generate JS bindings for the web client.
 	cargo build -p riposte-wasm --target wasm32-unknown-unknown --release
 	wasm-bindgen target/wasm32-unknown-unknown/release/riposte_wasm.wasm --target web --out-dir web/src/wasm
 	@echo "bindings written to web/src/wasm (gitignored build artifact)"
+
+contract: ## Regenerate web/src/protocol.ts from the Rust contract (Tenet 1).
+	cargo run -p riposte-protocol --example gen_contract
+	@[ -d web/node_modules ] || { echo "web/node_modules missing — run 'npm ci' in web/ first"; exit 1; }
+	cd web && npx biome check --write src/protocol.ts
+	@echo "contract is generated — CI fails if regenerating it changes the file"
 
 smoke: ## Run the end-to-end smoke test against a running stack.
 	node e2e/smoke.mjs $(WS_URL)
