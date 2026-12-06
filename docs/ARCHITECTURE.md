@@ -97,16 +97,17 @@ Two humans share one machine; no server is involved ([ADR 0004](./adr/0004-hotse
 
 ## Data flow (vs-CPU match)
 
-A human against the browser ([ADR 0008](./adr/0008-cpu-opponent.md)):
+A human against the server ([ADR 0011](./adr/0011-online-vs-cpu.md); the CPU
+policy itself is [ADR 0008](./adr/0008-cpu-opponent.md)):
 
-1. The client loads `riposte-wasm` and creates a `CpuGame` at the chosen
-   difficulty — the same core the server runs, compiled to WebAssembly.
-2. The human drives the left paddle from the keyboard; the `riposte-core` CPU
-   policy drives the right paddle inside the same tick. The first serve goes
-   to the human.
-3. Everything else is the hotseat loop: fixed timestep, one renderer, and a
-   finished match restarts in the same mode (Rematch); a difficulty change
-   restarts the match so it takes effect at once.
+1. The client connects and, once welcomed, sends `join_cpu` with the chosen
+   difficulty; the server seats the `riposte-core` policy on the right paddle
+   and starts at once, serving toward the human.
+2. The human drives the left paddle with the same keyboard intent as online
+   play; prediction and re-anchoring work exactly as in an online match — the
+   predicted right paddle runs neutral, and the snapshots correct it.
+3. A finished match restarts through Rematch (reconnect and re-ask); a
+   difficulty change restarts the match so it takes effect at once.
 
 > **Contract generation.** The web client's TypeScript types
 > (`web/src/protocol.ts`) are generated from the Rust contract via `ts-rs`
@@ -144,3 +145,6 @@ the core to fixed-point integers — the public contract and API stay the same.
   bounce, score) on the renderer's inferred events, with a persisted mute
   toggle; no contract change
   ([ADR 0010](./adr/0010-sound.md)).
+- **5 — online vs CPU:** done — the server seats the CPU policy for a lone
+  joiner (`join_cpu`), replacing the browser-side CPU facade; one CPU path,
+  one draw path ([ADR 0011](./adr/0011-online-vs-cpu.md)).

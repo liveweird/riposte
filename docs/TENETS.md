@@ -92,3 +92,4 @@ Current ADRs:
 - **0008** — CPU opponent: a local policy in the sim core, with difficulty tiers.
 - **0009** — Richer GFX: a slight-tilt 3D scene with renderer-side juice.
 - **0010** — Sound: a synthesised soundscape on the inferred events.
+- **0011** — Online vs CPU: the server seats the policy; the local facade steps aside.
