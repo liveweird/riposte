@@ -1,0 +1,118 @@
+//! Facade tests: the WASM surface the browser drives, exercised natively.
+//!
+//! These run on the host (no wasm runtime needed) and lock the contract the
+//! client depends on: `state_json` is shaped exactly like the server's
+//! `snapshot` payload, and the match lifecycle matches the authoritative
+//! server's. The simulation rules themselves are tested in `riposte-core`.
+
+use riposte_wasm::Game;
+
+fn parse(json: &str) -> serde_json::Value {
+    serde_json::from_str(json).expect("state_json must be valid JSON")
+}
+
+fn number(value: &serde_json::Value, path: &[&str]) -> f64 {
+    let mut node = value;
+    for key in path {
+        node = &node[key];
+    }
+    node.as_f64().expect("expected a number")
+}
+
+#[test]
+fn a_fresh_game_is_waiting_and_centred() {
+    let value = parse(&Game::new().state_json());
+    assert_eq!(value["status"].as_str(), Some("Waiting"));
+    assert_eq!(value["tick"], 0);
+    assert_eq!(value["score"]["left"], 0);
+    assert_eq!(value["score"]["right"], 0);
+    assert!((number(&value, &["ball", "pos", "x"]) - 16.0).abs() < 1e-9);
+}
+
+#[test]
+fn ticking_before_start_is_a_no_op() {
+    let mut game = Game::new();
+    game.tick(true, true, true, true);
+    let value = parse(&game.state_json());
+    assert_eq!(value["tick"], 0);
+    assert_eq!(value["status"].as_str(), Some("Waiting"));
+}
+
+#[test]
+fn state_json_matches_the_server_snapshot_shape() {
+    // The client draws online and hotseat matches with one renderer, so the
+    // field names must match the protocol's snapshot exactly.
+    let value = parse(&Game::new().state_json());
+    let mut keys: Vec<&str> = value
+        .as_object()
+        .expect("state must be a JSON object")
+        .keys()
+        .map(String::as_str)
+        .collect();
+    keys.sort_unstable();
+    assert_eq!(
+        keys,
+        [
+            "ball",
+            "left_paddle",
+            "right_paddle",
+            "score",
+            "status",
+            "tick"
+        ]
+    );
+    assert!(value["ball"]["pos"].is_object());
+    assert!(value["ball"]["vel"].is_object());
+    assert!(value["left_paddle"]["y"].is_number());
+    assert!(value["right_paddle"]["y"].is_number());
+}
+
+#[test]
+fn start_serves_right_and_ticks_advance_the_simulation() {
+    let mut game = Game::new();
+    game.start(true);
+    let value = parse(&game.state_json());
+    assert_eq!(value["status"].as_str(), Some("Playing"));
+    assert!(number(&value, &["ball", "vel", "x"]) > 0.0, "serves right");
+    for _ in 0..60 {
+        game.tick(false, false, false, false);
+    }
+    let value = parse(&game.state_json());
+    assert_eq!(value["tick"], 60);
+    // One second of play: the ball has travelled and bounced off the right
+    // paddle, but is still right of centre.
+    assert!(number(&value, &["ball", "pos", "x"]) > 16.0);
+}
+
+#[test]
+fn inputs_move_both_paddles() {
+    let mut game = Game::new();
+    game.start(true);
+    for _ in 0..30 {
+        game.tick(true, false, true, false);
+    }
+    let value = parse(&game.state_json());
+    assert!(number(&value, &["left_paddle", "y"]) > 9.0);
+    assert!(number(&value, &["right_paddle", "y"]) > 9.0);
+}
+
+#[test]
+fn a_deterministic_match_reaches_finished() {
+    // Park the left paddle at the top: every serve it concedes passes it by,
+    // so the right player runs away with the match. The sim has no RNG, so
+    // this is fully deterministic.
+    let mut game = Game::new();
+    game.start(true);
+    let mut ticks = 0;
+    loop {
+        game.tick(true, false, false, false);
+        ticks += 1;
+        let value = parse(&game.state_json());
+        if value["status"].as_str() == Some("Finished") {
+            assert_eq!(value["score"]["right"], 11);
+            assert_eq!(value["score"]["left"], 0);
+            return;
+        }
+        assert!(ticks < 60 * 60 * 10, "match must finish");
+    }
+}

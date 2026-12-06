@@ -4,6 +4,7 @@ members = [
     "crates/riposte-core",
     "crates/riposte-protocol",
     "crates/riposte-server",
+    "crates/riposte-wasm",
 ]
 
 [workspace.package]

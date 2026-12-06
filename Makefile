@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := help
-.PHONY: help check fmt fmt-check lint test build clean
+.PHONY: help check fmt fmt-check lint test build wasm clean
 
 help: ## Show available tasks.
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-10s\033[0m %s\n", $$1, $$2}'
@@ -20,6 +20,12 @@ test: ## Run the test suite.
 
 build: ## Build all crates.
 	cargo build --all
+
+wasm: ## Build the WASM facade and generate JS bindings for the web client.
+	@command -v wasm-bindgen >/dev/null 2>&1 || { echo "wasm-bindgen CLI not found (brew install wasm-bindgen)"; exit 1; }
+	cargo build -p riposte-wasm --target wasm32-unknown-unknown --release
+	wasm-bindgen target/wasm32-unknown-unknown/release/riposte_wasm.wasm --target web --out-dir web/src/wasm
+	@echo "bindings written to web/src/wasm (gitignored build artifact)"
 
 clean: ## Remove build artifacts.
 	cargo clean

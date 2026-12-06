@@ -1,0 +1,16 @@
+[package]
+name = "riposte-wasm"
+description = "WebAssembly bindings exposing the Riposte sim core to the browser (hotseat mode)."
+version.workspace = true
+edition.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+riposte-core = { workspace = true }
+serde_json = { workspace = true }
+wasm-bindgen = "0.2"
+
+[lints]
+workspace = true

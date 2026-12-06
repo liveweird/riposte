@@ -14,6 +14,7 @@ coverage/
 # --- WASM (wasm-pack / wasm-bindgen output) ---
 pkg/
 wasm-pack.log
+web/src/wasm/
 
 # --- Generated contract artifacts (TS types generated from Rust) ---
 web/src/generated/
