@@ -67,14 +67,18 @@ wasm-bindgen (see [ADR 0004](./adr/0004-hotseat-via-webassembly.md)).
 2. The match begins once **both** slots are occupied, serving toward the player
    who joined second; until then the state stays `Waiting`.
 3. The server's tick loop advances `riposte-core` at `sim::TICK_RATE` and
-   broadcasts a `Snapshot` every tick; clients render it.
+   broadcasts a `Snapshot` every tick; clients re-anchor their prediction to it
+   and render.
 4. Clients send `Input`; the server applies it to that paddle on the next tick.
+   Meanwhile the client predicts ahead locally with the same core and its own
+   input only — every snapshot re-anchors it, so the server always wins
+   ([ADR 0005](./adr/0005-client-prediction.md)).
 5. When a client disconnects its slot is freed — so a refreshed player can
    rejoin — and the match resets, since a rally cannot continue with an empty
    paddle.
-
-Client-side prediction and interpolation for smoothness are a later milestone;
-authority is never weakened to achieve them.
+6. After a point the ball waits at centre for `sim::SERVE_DELAY_TICKS` before
+   serving toward the player who conceded
+   ([ADR 0006](./adr/0006-serve-rules.md)).
 
 ## Data flow (hotseat match)
 
@@ -107,8 +111,11 @@ the core to fixed-point integers — the public contract and API stay the same.
   and the sim + protocol contracts.
 - **1 — web client + server wiring:** done — Three.js renderer, WS protocol,
   and a playable online rally.
-- **2 — local hotseat & HUD (this):** the `riposte-wasm` facade; two humans on
+- **2 — local hotseat & HUD:** done — the `riposte-wasm` facade; two humans on
   one keyboard with the core simulated in-browser; on-screen score and player
   indicator.
-- **3 — feel & polish:** prediction/interpolation, serve rules, rally tuning.
+- **3 — feel & polish (this):** client-side prediction with snapshot
+  re-anchoring ([ADR 0005](./adr/0005-client-prediction.md)); a serve delay
+  after each point and a documented rally-pacing curve
+  ([ADR 0006](./adr/0006-serve-rules.md)).
 - **4 — CPU opponent & richer GFX (incl. 3D).**

@@ -16,7 +16,8 @@ core to WASM and simulate the match entirely in the browser.
 ## Decision
 
 - **The browser runs the match.** `riposte-wasm`, a thin wasm-bindgen facade
-  over `riposte-core`, exposes a `Game` (`start`/`tick`/`state_json`). A
+  over `riposte-core`, exposes a `Game` (`start`/`tick`/`state_json`, later
+  extended with `reconcile` by [ADR 0005](./0005-client-prediction.md)). A
   fixed-timestep loop in the client ticks the core at `sim::TICK_RATE` with
   both paddles' keyboard intent. No server is involved in hotseat play.
 - `riposte-core` stays pure: the wasm-bindgen dependency lives in the facade
