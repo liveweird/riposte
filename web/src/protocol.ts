@@ -1,5 +1,5 @@
 // GENERATED FROM RUST — DO NOT EDIT.
-// Source: crates/riposte-core/src/state.rs and
+// Source: crates/riposte-core/src/{state,cpu}.rs and
 // crates/riposte-protocol/src/lib.rs. Regenerate with: make contract
 
 export type Vec2 = { x: number; y: number };
@@ -37,8 +37,11 @@ export type GameState = {
   serve_right: boolean;
 };
 
+export type Difficulty = "easy" | "medium" | "hard";
+
 export type ClientMessage =
   | { type: "join"; name: string }
+  | { type: "join_cpu"; difficulty: Difficulty }
   | { type: "ready" }
   | { type: "input"; up: boolean; down: boolean }
   | { type: "ping"; t: number };

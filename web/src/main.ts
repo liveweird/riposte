@@ -1,11 +1,10 @@
 import { AudioEngine } from "./audio/engine";
-import { type CpuDifficulty, CpuMatch } from "./game/cpu";
 import { HotseatMatch } from "./game/hotseat";
 import { OnlineMatch } from "./game/online";
 import { HotseatKeyboard } from "./input/hotseat-keyboard";
 import { KeyboardInput } from "./input/keyboard";
 import { Connection } from "./net/connection";
-import type { GameState } from "./protocol";
+import type { Difficulty, GameState } from "./protocol";
 import { Renderer } from "./render/renderer";
 import { Hud, type Mode } from "./ui/hud";
 
@@ -63,13 +62,19 @@ let latestState: GameState | null = null;
 // the user has already switched again.
 let generation = 0;
 
-// --- online session: the authoritative server over a WebSocket ---
+// --- server sessions: online play and vs-CPU, both over one WebSocket ---
 
 let connection: Connection | null = null;
 let online: OnlineMatch | null = null;
 let detachOnlineInput: (() => void) | null = null;
 
-function startOnline(): void {
+/**
+ * Start a server-driven session: online play, or a match against the CPU
+ * (ADR 0011). The CPU ask rides the welcome — once the server tells us which
+ * paddle we hold, we ask it to seat the policy — and prediction arms the same
+ * way in both modes.
+ */
+function startServer(kind: "online" | "cpu"): void {
   const conn = new Connection();
   const keyboard = new KeyboardInput();
   detachOnlineInput = keyboard.attach((intent) => {
@@ -78,16 +83,20 @@ function startOnline(): void {
   });
   conn.connect({
     onWelcome: (playerId) => {
-      hud.setMode("online", playerId);
+      hud.setMode(kind, playerId);
+      if (kind === "cpu") {
+        conn.sendJoinCpu(readDifficulty());
+      }
       void armPrediction(playerId);
     },
     onSnapshot: (state) => {
       latestState = state;
       online?.reconcile(state);
     },
+    onError: (message) => hud.setStatus(message),
   });
   connection = conn;
-  hud.setMode("online", null);
+  hud.setMode(kind, null);
 }
 
 /**
@@ -111,7 +120,7 @@ async function armPrediction(playerId: number): Promise<void> {
   }
 }
 
-function stopOnline(): void {
+function stopServer(): void {
   detachOnlineInput?.();
   detachOnlineInput = null;
   online?.dispose();
@@ -156,42 +165,10 @@ async function startHotseat(mine: number): Promise<void> {
   }
 }
 
-// --- cpu session: a human against the browser-side CPU policy ---
-
-let cpu: CpuMatch | null = null;
-let detachCpuInput: (() => void) | null = null;
-
-function stopCpu(): void {
-  detachCpuInput?.();
-  detachCpuInput = null;
-  cpu?.dispose();
-  cpu = null;
-}
-
-async function startCpu(mine: number): Promise<void> {
-  const difficulty = readDifficulty();
-  try {
-    const match = await CpuMatch.create(difficulty);
-    if (mine !== generation) {
-      // The user switched modes while the WASM core was loading.
-      match.dispose();
-      return;
-    }
-    const keyboard = new KeyboardInput();
-    detachCpuInput = keyboard.attach((intent) => match.setHuman(intent));
-    cpu = match;
-    match.start();
-    hud.setMode("cpu", null);
-  } catch (error) {
-    // The bindings are a build artifact: they only exist after `make wasm`
-    // (or a Docker image build).
-    hud.setMode("cpu", null);
-    hud.setStatus(`CPU play failed to load: ${String(error)}`);
-  }
-}
+// --- cpu difficulty: the ask the server acts on ---
 
 /** The difficulty chosen in the UI; the select only offers these three. */
-function readDifficulty(): CpuDifficulty {
+function readDifficulty(): Difficulty {
   const value = controls.difficulty.value;
   return value === "easy" || value === "medium" || value === "hard" ? value : "medium";
 }
@@ -201,19 +178,16 @@ function readDifficulty(): CpuDifficulty {
 async function setMode(next: Mode): Promise<void> {
   generation += 1;
   const mine = generation;
-  stopOnline();
+  stopServer();
   stopHotseat();
-  stopCpu();
   latestState = null;
   mode = next;
   hud.setStatus(null);
   updateModeButtons();
-  if (next === "online") {
-    startOnline();
-  } else if (next === "hotseat") {
-    await startHotseat(mine);
+  if (next === "online" || next === "cpu") {
+    startServer(next);
   } else {
-    await startCpu(mine);
+    await startHotseat(mine);
   }
 }
 
@@ -258,11 +232,10 @@ function animate(now: number): void {
     hotseat.setInputs(hotseatKeyboard.left, hotseatKeyboard.right);
     latestState = hotseat.advance(now);
   }
-  if (mode === "cpu" && cpu !== null) {
-    latestState = cpu.advance(now);
-  }
-  if (mode === "online" && online !== null) {
+  if ((mode === "online" || mode === "cpu") && online !== null) {
     // Render the prediction; it re-anchors to every authoritative snapshot.
+    // In a CPU match the predicted right paddle runs neutral — the policy's
+    // input never reaches this client — and the snapshots correct it.
     latestState = online.advance(now) ?? latestState;
   }
   if (latestState !== null) {

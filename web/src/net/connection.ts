@@ -1,9 +1,11 @@
-import type { ClientMessage, GameState, ServerMessage } from "../protocol";
+import type { ClientMessage, Difficulty, GameState, ServerMessage } from "../protocol";
 
 /** Callbacks invoked as server messages arrive. */
 export interface ConnectionHandlers {
   onWelcome(playerId: number): void;
   onSnapshot(state: GameState): void;
+  /** The server refused something; `message` is human-readable. */
+  onError(message: string): void;
 }
 
 /** Thin WebSocket client for the authoritative server. */
@@ -29,6 +31,12 @@ export class Connection {
     this.#socket?.send(JSON.stringify(message));
   }
 
+  /** Ask to play against the CPU at the given difficulty. */
+  sendJoinCpu(difficulty: Difficulty): void {
+    const message: ClientMessage = { type: "join_cpu", difficulty };
+    this.#socket?.send(JSON.stringify(message));
+  }
+
   /** Close the socket and stop delivering messages. */
   close(): void {
     this.#handlers = null;
@@ -43,6 +51,9 @@ export class Connection {
         break;
       case "snapshot":
         this.#handlers?.onSnapshot(message.state);
+        break;
+      case "error":
+        this.#handlers?.onError(message.message);
         break;
       default:
         break;

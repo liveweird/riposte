@@ -3,6 +3,7 @@
 //! These enums are the canonical message schema. TypeScript bindings are
 //! generated from them (see `docs/adr/0001`) so client and server cannot drift.
 
+use riposte_core::Difficulty;
 use riposte_core::state::{GameState, Score};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -13,6 +14,10 @@ use ts_rs::TS;
 pub enum ClientMessage {
     /// Ask to join a match.
     Join { name: String },
+    /// Ask to join a match against the CPU at the given difficulty. The
+    /// server seats the CPU on the right paddle and starts at once; the
+    /// request is refused unless the match is empty (ADR 0011).
+    JoinCpu { difficulty: Difficulty },
     /// Signal that this player is ready to start.
     Ready,
     /// This tick's input for the sender's paddle.
@@ -51,6 +56,24 @@ mod tests {
         };
         let json = serde_json::to_string(&msg).expect("serialize");
         assert!(json.contains("\"type\":\"input\""));
+        let back: ClientMessage = serde_json::from_str(&json).expect("deserialize");
+        assert_eq!(msg, back);
+    }
+
+    #[test]
+    fn a_cpu_join_names_its_difficulty_on_the_wire() {
+        let msg = ClientMessage::JoinCpu {
+            difficulty: Difficulty::Medium,
+        };
+        let json = serde_json::to_string(&msg).expect("serialize");
+        assert!(
+            json.contains("\"type\":\"join_cpu\""),
+            "the tag is snake_case"
+        );
+        assert!(
+            json.contains("\"difficulty\":\"medium\""),
+            "the tier is snake_case"
+        );
         let back: ClientMessage = serde_json::from_str(&json).expect("deserialize");
         assert_eq!(msg, back);
     }

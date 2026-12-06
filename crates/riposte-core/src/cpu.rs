@@ -9,9 +9,16 @@
 use crate::input::Input;
 use crate::sim::{BALL_RADIUS, COURT_HEIGHT, COURT_WIDTH, PADDLE_INSET};
 use crate::state::GameState;
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
 
 /// How strongly the CPU plays.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+///
+/// Serialisable and contract-bound: an online match against the CPU names
+/// its tier on the wire (ADR 0011), and the same tier drives the local
+/// policy — one vocabulary, one source.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
 pub enum Difficulty {
     /// Slow to react and loose with its aim — beatable.
     Easy,

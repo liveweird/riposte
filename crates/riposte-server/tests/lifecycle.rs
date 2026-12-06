@@ -3,14 +3,14 @@
 //! Each test drives the server exactly as a client does — connect, receive a
 //! welcome, send input, read snapshots — and asserts the match lifecycle:
 //! slots are claimed in order, the match starts when the pair completes, a
-//! full server is refused, and a disconnect resets the match and frees the
-//! slot.
+//! full server is refused, a disconnect resets the match and frees the
+//! slot, and a CPU join seats the policy and starts at once.
 
 use std::time::Duration;
 
 use axum::serve;
 use futures_util::{SinkExt, StreamExt};
-use riposte_core::MatchStatus;
+use riposte_core::{Difficulty, MatchStatus};
 use riposte_protocol::{ClientMessage, ServerMessage};
 use riposte_server::{Shared, router};
 use tokio::net::TcpListener;
@@ -48,6 +48,13 @@ async fn join(url: &str) -> (WsStream, u32) {
 /// Send one tick's input for this paddle.
 async fn send_input(ws: &mut WsStream, up: bool, down: bool) {
     let message = ClientMessage::Input { up, down };
+    let json = serde_json::to_string(&message).expect("serialize");
+    ws.send(Message::Text(json.into())).await.expect("send");
+}
+
+/// Ask to play against the CPU at the given difficulty.
+async fn send_join_cpu(ws: &mut WsStream, difficulty: Difficulty) {
+    let message = ClientMessage::JoinCpu { difficulty };
     let json = serde_json::to_string(&message).expect("serialize");
     ws.send(Message::Text(json.into())).await.expect("send");
 }
@@ -165,4 +172,82 @@ async fn input_moves_the_senders_paddle() {
     };
     assert!(state.right_paddle.y > 10.0, "the sender's paddle moves");
     assert_eq!(state.left_paddle.y, 9.0, "the other paddle stays put");
+}
+
+#[tokio::test]
+async fn a_cpu_join_starts_a_match_with_the_server_policy() {
+    let url = spawn_server().await;
+    let (mut ws, player_id) = join(&url).await;
+    assert_eq!(player_id, 0, "the first joiner claims the left paddle");
+
+    send_join_cpu(&mut ws, Difficulty::Medium).await;
+
+    // The match starts at once, serving toward the human.
+    let (_, message) = read_until(ws, is_playing).await;
+    let ServerMessage::Snapshot { state } = message else {
+        unreachable!("predicate only matches snapshots")
+    };
+    assert!(state.ball.vel.x < 0.0, "the serve goes toward the human");
+}
+
+#[tokio::test]
+async fn the_cpu_paddle_moves_without_any_input() {
+    let url = spawn_server().await;
+    let (mut ws, _) = join(&url).await;
+    send_join_cpu(&mut ws, Difficulty::Medium).await;
+
+    // The human says nothing: once the serve travels to the left paddle and
+    // rebounds, the policy must steer the right paddle on its own.
+    let (_, message) = read_until(ws, |message| {
+        matches!(
+            message,
+            ServerMessage::Snapshot { state } if state.right_paddle.y != 9.0
+        )
+    })
+    .await;
+    let ServerMessage::Snapshot { state } = message else {
+        unreachable!("predicate only matches snapshots")
+    };
+    assert_ne!(state.right_paddle.y, 9.0, "the CPU steers without input");
+}
+
+#[tokio::test]
+async fn a_cpu_join_is_refused_when_the_match_is_not_empty() {
+    let url = spawn_server().await;
+    let (_first, _) = join(&url).await;
+    let (mut second, second_id) = join(&url).await;
+    assert_eq!(second_id, 1, "the second joiner claims the right paddle");
+
+    // The policy drives the right paddle, so a right-slot human cannot ask
+    // for a CPU match: the server refuses and closes.
+    send_join_cpu(&mut second, Difficulty::Easy).await;
+    let (_, message) = read_until(second, |message| {
+        matches!(message, ServerMessage::Error { .. })
+    })
+    .await;
+    let ServerMessage::Error { message } = message else {
+        unreachable!("predicate only matches errors")
+    };
+    assert!(message.contains("empty"), "the refusal says why");
+}
+
+#[tokio::test]
+async fn the_cpu_seat_is_freed_when_its_human_disconnects() {
+    let url = spawn_server().await;
+    let (mut first, _) = join(&url).await;
+    send_join_cpu(&mut first, Difficulty::Medium).await;
+    let (first, _) = read_until(first, is_playing).await;
+
+    // The human leaves mid-match...
+    drop(first);
+    // ...and the reset is broadcast to nobody, so give the server a moment
+    // to notice the close before claiming the freed paddles.
+    tokio::time::sleep(Duration::from_millis(300)).await;
+
+    // Both paddles are free again: a fresh pair can play each other.
+    let (_a, a_id) = join(&url).await;
+    let (b, b_id) = join(&url).await;
+    assert_eq!(a_id, 0, "the human slot is reusable");
+    assert_eq!(b_id, 1, "the CPU slot is reusable");
+    let (_, _) = read_until(b, is_playing).await;
 }

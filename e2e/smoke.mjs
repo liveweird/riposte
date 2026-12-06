@@ -3,7 +3,8 @@
 // Drives a full client lifecycle through the deployed topology
 // (nginx → authoritative server): two players join, the match starts toward
 // the second joiner, input reaches the sender's paddle and is seen by the
-// other client, keep-alive round-trips, and a third connection is refused.
+// other client, keep-alive round-trips, a third connection is refused, and a
+// CPU join seats the server policy once the server is empty again.
 // Exits non-zero on the first failed check.
 //
 // Usage: node e2e/smoke.mjs [ws://host:port/ws]   (default: Compose stack)
@@ -77,6 +78,29 @@ function send(socket, message) {
   socket.send(JSON.stringify(message));
 }
 
+// Connect and receive a welcome, retrying until the server has noticed any
+// recent disconnects: the match reset is broadcast to nobody, and a
+// connection to a not-yet-freed server closes without a welcome.
+async function connectWelcomed(url) {
+  const deadline = Date.now() + STARTUP_GRACE_MS;
+  for (;;) {
+    const socket = await connect(url).catch(() => null);
+    if (socket !== null) {
+      const welcome = await nextMessage(socket, (m) => m.type === "welcome", "welcome")
+        .then((message) => message)
+        .catch(() => null);
+      if (welcome !== null) {
+        return { socket, welcome };
+      }
+      socket.close();
+    }
+    if (Date.now() > deadline) {
+      throw new Error("FAIL: the server never welcomed a joiner");
+    }
+    await new Promise((resolve) => setTimeout(resolve, 500));
+  }
+}
+
 const isSnapshot = (message) => message.type === "snapshot";
 const isPlaying = (message) => isSnapshot(message) && message.state.status === "Playing";
 
@@ -141,6 +165,19 @@ async function main() {
 
   alice.close();
   bob.close();
+
+  // The CPU case: with the pair gone the server frees its slots, and a lone
+  // joiner can ask for the CPU.
+  const { socket: cpuJoiner, welcome: cpuWelcome } = await connectWelcomed(URL);
+  check(cpuWelcome.player_id === 0, "the CPU joiner is welcomed as player 1");
+  send(cpuJoiner, { type: "join_cpu", difficulty: "medium" });
+  const cpuPlaying = await nextMessage(cpuJoiner, isPlaying, "cpu match start");
+  check(cpuPlaying.state.ball.vel.x < 0, "the CPU match serves toward the human");
+  const cpuMoved = (m) => isSnapshot(m) && m.state.right_paddle.y !== 9;
+  await nextMessage(cpuJoiner, cpuMoved, "cpu paddle movement");
+  check(true, "the server CPU steers without any input");
+  cpuJoiner.close();
+
   console.log("SMOKE OK");
 }
 

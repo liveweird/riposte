@@ -8,9 +8,13 @@
 //! begins when *both* slots are occupied. When a client disconnects its slot is
 //! freed (so a refreshed player can rejoin) and the match is reset, because a
 //! one-on-one rally cannot continue with an empty paddle.
+//!
+//! A client may also ask to play against the CPU ([`ClientMessage::JoinCpu`]):
+//! the server seats the core's policy on the right paddle and starts at once —
+//! an empty server only, and the CPU seat cannot outlive its human (ADR 0011).
 
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use axum::Router;
 use axum::extract::State;
@@ -21,7 +25,7 @@ use axum::routing::get;
 use futures_util::stream::SplitSink;
 use futures_util::{SinkExt, StreamExt};
 use riposte_core::sim::TICK_RATE;
-use riposte_core::{GameState, Input, MatchStatus, tick};
+use riposte_core::{Cpu, Difficulty, GameState, Input, MatchStatus, tick};
 use riposte_protocol::{ClientMessage, ServerMessage};
 use tokio::sync::{Mutex, broadcast};
 
@@ -36,6 +40,9 @@ pub struct Shared {
     inputs: Mutex<[Input; PLAYER_SLOTS]>,
     /// Occupancy of each paddle slot; `true` means the slot is taken.
     slots: Mutex<[bool; PLAYER_SLOTS]>,
+    /// The seated CPU, if any: its policy drives the right paddle. Lock it
+    /// after (never before) the state or slots locks.
+    cpu: Mutex<Option<Cpu>>,
     events: broadcast::Sender<ServerMessage>,
 }
 
@@ -48,6 +55,7 @@ impl Shared {
             state: Mutex::new(GameState::new()),
             inputs: Mutex::new([Input::neutral(); PLAYER_SLOTS]),
             slots: Mutex::new([false; PLAYER_SLOTS]),
+            cpu: Mutex::new(None),
             events,
         })
     }
@@ -60,12 +68,19 @@ impl Shared {
         let mut interval = tokio::time::interval(period);
         loop {
             interval.tick().await;
-            let (left, right) = {
+            let (left, human_right) = {
                 let inputs = self.inputs.lock().await;
                 (inputs[0], inputs[1])
             };
             let snapshot = {
                 let mut state = self.state.lock().await;
+                // A seated CPU drives the right paddle with the core's
+                // policy; an empty right slot reads the last input its
+                // client sent.
+                let right = match &mut *self.cpu.lock().await {
+                    Some(cpu) => cpu.input(&state),
+                    None => human_right,
+                };
                 tick(&mut state, left, right);
                 ServerMessage::Snapshot {
                     state: state.clone(),
@@ -133,6 +148,41 @@ async fn maybe_start_match(shared: &Shared, player: usize) {
     }
 }
 
+/// Seat the CPU on the right paddle and start the match, unless the server is
+/// not empty.
+///
+/// The policy drives the right paddle, so the request only stands when the
+/// sender holds the left one and no CPU is seated yet. The serve goes toward
+/// the human — the guest gets first touch, the rule the local mode followed
+/// (ADR 0008).
+async fn seat_cpu(shared: &Shared, player: usize, difficulty: Difficulty) -> bool {
+    let mut slots = shared.slots.lock().await;
+    let mut cpu = shared.cpu.lock().await;
+    if player != 0 || slots[1] || cpu.is_some() {
+        return false;
+    }
+    slots[1] = true;
+    *cpu = Some(Cpu::new(difficulty, fresh_seed()));
+    drop(slots);
+    drop(cpu);
+    let mut state = shared.state.lock().await;
+    if state.status == MatchStatus::Waiting {
+        state.start(false);
+    }
+    true
+}
+
+/// A fresh seed per CPU match, so the aim error varies between matches —
+/// while a single match still replays deterministically from its seed (the
+/// rule the local mode followed, ADR 0008). The core masks a zero seed, so
+/// the clock's edge case cannot stick.
+fn fresh_seed() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|since_epoch| since_epoch.as_nanos() as u64)
+        .unwrap_or(0)
+}
+
 /// Read client input and write server snapshots until the connection ends.
 async fn run_connection(socket: WebSocket, shared: &Shared, player: usize) {
     // Split into independent halves so we can select on reads and writes.
@@ -166,10 +216,15 @@ async fn run_connection(socket: WebSocket, shared: &Shared, player: usize) {
 }
 
 /// A player has disconnected: free their slot, neutralise their input, and
-/// reset the match so the next pair of connected players starts clean.
+/// reset the match so the next pair of connected players starts clean. A CPU
+/// seat cannot outlive its human: it goes too, freeing both paddles.
 async fn on_disconnect(shared: &Shared, player: usize) {
     shared.slots.lock().await[player] = false;
     shared.inputs.lock().await[player] = Input::neutral();
+    if shared.cpu.lock().await.is_some() {
+        shared.slots.lock().await[1] = false;
+        *shared.cpu.lock().await = None;
+    }
     *shared.state.lock().await = GameState::new();
 }
 
@@ -193,6 +248,18 @@ async fn handle_client_message(
             }
         }
         Ok(ClientMessage::Join { .. }) | Ok(ClientMessage::Ready) => {}
+        Ok(ClientMessage::JoinCpu { difficulty }) => {
+            if !seat_cpu(shared, player, difficulty).await {
+                let _ = send(
+                    sink,
+                    &ServerMessage::Error {
+                        message: "a CPU match needs an empty server".to_string(),
+                    },
+                )
+                .await;
+                return true;
+            }
+        }
         Err(_) => {
             let _ = send(
                 sink,

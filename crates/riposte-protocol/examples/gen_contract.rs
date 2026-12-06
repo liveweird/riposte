@@ -4,12 +4,13 @@
 //! that travel over the wire, so client and server cannot drift. Run via
 //! `make contract`; CI fails if regenerating the committed file changes it.
 
+use riposte_core::Difficulty;
 use riposte_core::state::{Ball, GameState, MatchStatus, Paddle, Score, Vec2};
 use riposte_protocol::{ClientMessage, ServerMessage};
 use ts_rs::{Config, TS};
 
 /// Written above the generated types so the file never looks hand-maintained.
-const HEADER: &str = "// GENERATED FROM RUST — DO NOT EDIT.\n// Source: crates/riposte-core/src/state.rs and\n// crates/riposte-protocol/src/lib.rs. Regenerate with: make contract\n\n";
+const HEADER: &str = "// GENERATED FROM RUST — DO NOT EDIT.\n// Source: crates/riposte-core/src/{state,cpu}.rs and\n// crates/riposte-protocol/src/lib.rs. Regenerate with: make contract\n\n";
 
 fn main() {
     let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../web/src/protocol.ts");
@@ -28,6 +29,7 @@ fn main() {
         Score::decl(&cfg),
         MatchStatus::decl(&cfg),
         GameState::decl(&cfg),
+        Difficulty::decl(&cfg),
         ClientMessage::decl(&cfg),
         ServerMessage::decl(&cfg),
     ] {
