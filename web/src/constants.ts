@@ -2,6 +2,8 @@
 //
 // TODO(contract): consider deriving these from the core instead of mirroring.
 
+export const TICK_RATE = 60;
+
 export const COURT_WIDTH = 32;
 export const COURT_HEIGHT = 18;
 export const PADDLE_HEIGHT = 4;

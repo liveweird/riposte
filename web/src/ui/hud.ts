@@ -1,0 +1,75 @@
+import type { GameState, Score } from "../protocol";
+
+/** Which session is driving the game: the server (online) or the browser. */
+export type Mode = "online" | "hotseat";
+
+/**
+ * The on-screen HUD: score, player indicator, and match status line.
+ *
+ * DOM-based rather than 3D text so it stays crisp and independent of the
+ * renderer. Every setter is idempotent, so the frame loop can call them
+ * unconditionally without thrashing the DOM.
+ */
+export class Hud {
+  #score: HTMLElement;
+  #indicator: HTMLElement;
+  #status: HTMLElement;
+  #lastScore: Score | null = null;
+  #lastStatus: string | null = null;
+
+  constructor() {
+    const score = document.querySelector<HTMLElement>("#hud-score");
+    const indicator = document.querySelector<HTMLElement>("#hud-info");
+    const status = document.querySelector<HTMLElement>("#hud-status");
+    if (!score || !indicator || !status) {
+      throw new Error("HUD elements not found");
+    }
+    this.#score = score;
+    this.#indicator = indicator;
+    this.#status = status;
+  }
+
+  /** Set the player indicator for the active mode. */
+  setMode(mode: Mode, playerId: number | null): void {
+    if (mode === "online") {
+      // The server identifies players by paddle slot (0-based).
+      this.#indicator.textContent =
+        playerId === null ? "Connecting…" : `You are player ${playerId + 1}`;
+    } else {
+      this.#indicator.textContent = "Hotseat — P1: W/S · P2: ↑/↓";
+    }
+  }
+
+  /** Show a transient status line (waiting, winner, errors); `null` hides it. */
+  setStatus(text: string | null): void {
+    if (text === this.#lastStatus) {
+      return;
+    }
+    this.#status.textContent = text ?? "";
+    this.#status.hidden = text === null;
+    this.#lastStatus = text;
+  }
+
+  /** Refresh score and status line from the latest game state. */
+  update(state: GameState | null, mode: Mode): void {
+    if (state === null) {
+      return;
+    }
+    if (
+      this.#lastScore === null ||
+      this.#lastScore.left !== state.score.left ||
+      this.#lastScore.right !== state.score.right
+    ) {
+      this.#score.textContent = `${state.score.left} — ${state.score.right}`;
+      this.#lastScore = { left: state.score.left, right: state.score.right };
+    }
+    if (state.status === "Finished") {
+      const winner = state.score.left > state.score.right ? 1 : 2;
+      this.setStatus(`Player ${winner} wins`);
+    } else if (mode === "online" && state.status === "Waiting") {
+      this.setStatus("Waiting for an opponent…");
+    } else {
+      this.setStatus(null);
+    }
+  }
+}

@@ -29,6 +29,13 @@ export class Connection {
     this.#socket?.send(JSON.stringify(message));
   }
 
+  /** Close the socket and stop delivering messages. */
+  close(): void {
+    this.#handlers = null;
+    this.#socket?.close();
+    this.#socket = null;
+  }
+
   #dispatch(message: ServerMessage): void {
     switch (message.type) {
       case "welcome":

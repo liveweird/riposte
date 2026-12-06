@@ -1,14 +1,15 @@
+import { KeyTracker, type PaddleIntent } from "./keys";
+
 const UP_KEYS = new Set(["ArrowUp", "KeyW"]);
 const DOWN_KEYS = new Set(["ArrowDown", "KeyS"]);
 
 /** Emits the player's up/down intent whenever a control key changes. */
 export class KeyboardInput {
-  #up = false;
-  #down = false;
-  #emit: ((up: boolean, down: boolean) => void) | null = null;
+  #tracker = new KeyTracker(UP_KEYS, DOWN_KEYS);
+  #emit: ((intent: PaddleIntent) => void) | null = null;
 
   /** Start listening; returns a function that stops listening. */
-  attach(emit: (up: boolean, down: boolean) => void): () => void {
+  attach(emit: (intent: PaddleIntent) => void): () => void {
     this.#emit = emit;
     const onKeyDown = (event: KeyboardEvent) => this.#track(event, true);
     const onKeyUp = (event: KeyboardEvent) => this.#track(event, false);
@@ -17,6 +18,7 @@ export class KeyboardInput {
     return () => {
       window.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("keyup", onKeyUp);
+      this.#emit = null;
     };
   }
 
@@ -24,16 +26,12 @@ export class KeyboardInput {
     if (event.repeat) {
       return;
     }
-    let changed = false;
-    if (UP_KEYS.has(event.code)) {
-      this.#up = pressed;
-      changed = true;
-    } else if (DOWN_KEYS.has(event.code)) {
-      this.#down = pressed;
-      changed = true;
+    // Consume our keys so the page never scrolls mid-rally.
+    if (this.#tracker.handles(event.code)) {
+      event.preventDefault();
     }
-    if (changed) {
-      this.#emit?.(this.#up, this.#down);
+    if (this.#tracker.track(event.code, pressed) && this.#emit !== null) {
+      this.#emit(this.#tracker.intent);
     }
   }
 }
