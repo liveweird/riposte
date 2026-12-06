@@ -1,6 +1,7 @@
 # ADR 0013 — Milestone 6: power-ups — the court becomes a minefield
 
-- **Status:** Accepted
+- **Status:** Accepted (amended post-release: boundary expiry, tiered CPU
+  sense, and the paddle-wears-effects look)
 - **Date:** 2026-12-06
 - **Deciders:** sebastian + assistant
 
@@ -58,6 +59,11 @@ do not drift into one.
   them. Paddle power-ups (b–e, g) **drift slowly toward the nearest paddle's
   plane**: the middle band is out of a paddle's reach, so the drift is what makes
   them catchable. Either way a power-up **expires untouched after ~12 seconds**.
+- A drifting drop that reaches a paddle's plane uncaught is **wasted**: it is
+  removed the same tick it arrives, so a drop never lingers on the boundary —
+  reaching the plane uncaught is a missed opportunity, and the court moves on.
+  A paddle standing there catches it instead; catch and waste are decided on
+  the arrival tick, never after.
 - When a point is scored, the court clears — every live power-up is removed, so
   every point starts clean.
 
@@ -88,20 +94,34 @@ renderer — never the sim — owns the look:
 
 - Each power-up is a glowing gem coloured by kind: warm hues help, cold
   and sickly hues are the traps.
-- Active effects are visible on the paddle they run on: one orb per
-  effect, coloured like the gem it came from, orbiting the paddle at its
-  live height — so even the speed effects, which a paddle's own body
-  cannot show, are visible.
-- The toxic ball is tinted sickly green and pulses while it lives; the
-  wall rises as a translucent barrier behind the paddle's plane.
+- The paddle **wears** its effects: a slowed paddle freezes — semi-transparent
+  and icy; a sped-up one charges — hot orange and pulsing with the match
+  tick; everything else tints it with the gem hue it came from. Size reads
+  through the paddle's own scale, and the wall through its barrier, so the
+  speed effects a paddle's body cannot show are still visible.
+- The toxic ball is tinted sickly green, pulses while it lives, and **drips
+  poison** — drops fall from it as it travels, fading as they go. The ball
+  itself **runs hot with speed**: at serve speed it glows cool blue, and as
+  the rally accelerates toward the ceiling its glow heats toward red-hot.
+- The wall rises as a translucent barrier behind the paddle's plane.
 - A spring bursts particles where the power-up stood and sounds its own
   voice; the expiry of an untouched power-up stays silent.
 
-### The CPU keeps playing pure Pong
+### The CPU hunts and dodges, by tier
 
-The policy tracks the most threatening ball in multi-ball play and ignores
-power-up spawns entirely. A power-up-hunting CPU stays a future door; the
-policy's simplicity is part of what makes it cheap to run and easy to beat.
+The policy tracks the most threatening ball in multi-ball play, and its sense
+of the power-ups drifting toward its plane is decided by its tier (ADR 0008):
+
+- **Easy plays blind** — the drops are invisible to it; it is pure Pong.
+- **Medium is wary** — it slides clear of traps close enough to spring, and
+  snatches pickups only in the safe gaps between rallies.
+- **Hard hunts** — it weighs each drop's urgency against the ball's and goes
+  for the pickup when the drop outranks the ball; when a trap and the ball
+  both demand the paddle, the more urgent wins, and the dodge clears the
+  trap's reach while still defending.
+
+The tier system stays the one vocabulary for "how hard is the CPU": the sense
+is a knob of the tier, not a second difficulty.
 
 ## Consequences
 
@@ -134,9 +154,11 @@ policy's simplicity is part of what makes it cheap to run and easy to beat.
   outside the core.
 - **Stacking effects** — re-collecting doubles the effect. Rejected: the court
   becomes a math problem, and clamping has no ceiling to clamp against.
-- **A power-up-hunting CPU** — the policy dodges negatives and seeks positives.
-  Rejected for now: it doubles the policy's complexity for a CPU that is meant
-  to be beatable, and the tier system (ADR 0008) already owns "how hard is the
-  CPU".
+- **A power-up-hunting CPU at every tier** — the policy dodges negatives and
+  seeks positives for all difficulties. Rejected as a blanket rule: an
+  all-tiers hunter doubles the easy CPU's complexity for no fun, and the easy
+  tier exists to be beatable. Amended post-release: the hunt is real, but the
+  **tier decides the sense** — blind, wary, or hunting — so the tier system
+  (ADR 0008) still owns "how hard is the CPU".
 - **Fixed spawn cadence** — every 7 seconds, always. Rejected: the ~6–9 s
   random window keeps rallies from synchronising to a metronome.
