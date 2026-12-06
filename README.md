@@ -5,11 +5,14 @@ server-authoritative Rust backend (including a server-driven CPU opponent),
 or local hotseat with the same simulation core compiled to WebAssembly and run
 in the browser.
 
-> **Status:** Milestone 5 — playable. Online play (two browsers), local
+> **Status:** Milestone 6 — playable. Online play (two browsers), local
 > hotseat (two players, one keyboard), and a server-driven CPU opponent
 > (Easy/Medium/Hard) all work on a slight-tilt 3D court with trail,
 > particle, and screen-shake juice plus a synthesised soundscape; online
 > clients predict ahead locally and re-anchor to the authoritative server.
+> Power-ups make the court a minefield: eight power-ups spring off balls and
+> paddles, with multi-ball, a wall, and a toxic ball
+> ([ADR 0013](docs/adr/0013-power-ups.md)).
 
 Two paddles, one ball, first to 11. Play online, hotseat, or against the CPU
 — on a 3D court that keeps growing.

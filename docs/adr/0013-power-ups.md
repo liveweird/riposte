@@ -34,9 +34,11 @@ design is decided up front, in full, before any code is written.
 
 Two activation mechanics, one per family:
 
-- **Ball power-ups** (a, f, h) spring when the **ball** strikes them. The
-  player who **last hit the ball** receives the effect — your own shot is what
-  springs it, so a bad shot can spring a trap.
+- **Ball power-ups** (a, f, h) spring when the **ball** strikes them. Their
+  effects are **global** — "ball faster" speeds up every ball, and extra ball
+  and toxic ball join the court — so there is no last-hitter tracking: a
+  spring from either side bends the whole rally. The toxic ball's curse is the
+  exception: it falls on whoever strikes it, so a bad shot can spring a trap.
 - **Paddle power-ups** (b–e, g) spring when a **paddle** touches them. The
   **toucher** receives the effect, whichever paddle it was.
 
@@ -78,6 +80,22 @@ do not drift into one.
   the **last ball alive when it expires**, the court respawns a fresh ball at
   the centre, served toward a **seeded-random side** — so toxic-ball play can
   never dead-end into zero balls.
+
+### The court reads at a glance
+
+Power-ups and their effects are distinguishable at a glance, and the
+renderer — never the sim — owns the look:
+
+- Each power-up is a glowing gem coloured by kind: warm hues help, cold
+  and sickly hues are the traps.
+- Active effects are visible on the paddle they run on: one orb per
+  effect, coloured like the gem it came from, orbiting the paddle at its
+  live height — so even the speed effects, which a paddle's own body
+  cannot show, are visible.
+- The toxic ball is tinted sickly green and pulses while it lives; the
+  wall rises as a translucent barrier behind the paddle's plane.
+- A spring bursts particles where the power-up stood and sounds its own
+  voice; the expiry of an untouched power-up stays silent.
 
 ### The CPU keeps playing pure Pong
 

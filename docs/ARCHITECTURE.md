@@ -151,3 +151,8 @@ the core to fixed-point integers — the public contract and API stay the same.
 - **5 — online vs CPU:** done — the server seats the CPU policy for a lone
   joiner (`join_cpu`), replacing the browser-side CPU facade; one CPU path,
   one draw path ([ADR 0011](./adr/0011-online-vs-cpu.md)).
+- **6 — power-ups:** done — the court becomes a minefield: eight power-ups
+  spring off balls or paddles, effects run on their own timers, and the state
+  goes multi-entity (multi-ball, seeded spawning in the state, the wall, the
+  toxic ball); the CPU keeps playing pure Pong
+  ([ADR 0013](./adr/0013-power-ups.md)).
