@@ -1,0 +1,116 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+// The wasm bindings are a build artifact (`make wasm`); stand in for them so
+// the prediction loop can be tested without a wasm runtime.
+const { calls, FakeGame } = vi.hoisted(() => {
+  const calls = {
+    ticked: [] as boolean[][],
+    reconciled: [] as string[],
+    freed: 0,
+  };
+  class FakeGame {
+    reconcile(json: string): boolean {
+      calls.reconciled.push(json);
+      return true;
+    }
+    tick(leftUp: boolean, leftDown: boolean, rightUp: boolean, rightDown: boolean): void {
+      calls.ticked.push([leftUp, leftDown, rightUp, rightDown]);
+    }
+    state_json(): string {
+      return JSON.stringify({
+        tick: calls.ticked.length,
+        status: "Playing",
+        ball: { pos: { x: 16, y: 9 }, vel: { x: 16, y: 0 } },
+        left_paddle: { y: 9 },
+        right_paddle: { y: 9 },
+        score: { left: 0, right: 0 },
+        serve_ticks: 0,
+        serve_right: true,
+      });
+    }
+    free(): void {
+      calls.freed += 1;
+    }
+  }
+  return { calls, FakeGame };
+});
+
+vi.mock("../wasm/riposte_wasm", () => ({
+  default: vi.fn(async () => undefined),
+  Game: FakeGame,
+}));
+
+import type { GameState } from "../protocol";
+import { OnlineMatch } from "./online";
+
+const snapshot = (): GameState => ({
+  tick: 7,
+  status: "Playing",
+  ball: { pos: { x: 16, y: 9 }, vel: { x: 16, y: 0 } },
+  left_paddle: { y: 9 },
+  right_paddle: { y: 9 },
+  score: { left: 0, right: 0 },
+  serve_ticks: 0,
+  serve_right: true,
+});
+
+describe("OnlineMatch", () => {
+  beforeEach(() => {
+    calls.ticked.length = 0;
+    calls.reconciled.length = 0;
+    calls.freed = 0;
+  });
+
+  it("predicts nothing until the welcome identifies the player", async () => {
+    const match = await OnlineMatch.create();
+    expect(match.advance(performance.now() + 40)).toBeNull();
+    expect(calls.ticked).toHaveLength(0);
+  });
+
+  it("steps the prediction with the player's own input, opponent neutral", async () => {
+    const match = await OnlineMatch.create();
+    match.setPlayer(0);
+    match.setInput({ up: true, down: false });
+    match.advance(performance.now() + 40); // ~2 ticks at 60Hz
+    expect(calls.ticked).toHaveLength(2);
+    // Player 1 owns the left paddle; the right paddle is held neutral.
+    expect(calls.ticked[0]).toEqual([true, false, false, false]);
+    expect(calls.ticked[1]).toEqual([true, false, false, false]);
+  });
+
+  it("maps player 2 to the right paddle", async () => {
+    const match = await OnlineMatch.create();
+    match.setPlayer(1);
+    match.setInput({ up: false, down: true });
+    match.advance(performance.now() + 40);
+    expect(calls.ticked).toHaveLength(2);
+    // Player 2 owns the right paddle; the left paddle is held neutral.
+    expect(calls.ticked[0]).toEqual([false, false, false, true]);
+  });
+
+  it("re-anchors to every authoritative snapshot", async () => {
+    const match = await OnlineMatch.create();
+    match.setPlayer(0);
+    const state = snapshot();
+    match.reconcile(state);
+    expect(calls.reconciled).toEqual([JSON.stringify(state)]);
+  });
+
+  it("returns the predicted state for rendering", async () => {
+    const match = await OnlineMatch.create();
+    match.setPlayer(0);
+    const state = match.advance(performance.now() + 40);
+    expect(state).not.toBeNull();
+    expect(state?.status).toBe("Playing");
+  });
+
+  it("frees the WASM match on dispose", async () => {
+    const match = await OnlineMatch.create();
+    match.setPlayer(0);
+    match.dispose();
+    expect(calls.freed).toBe(1);
+    // A disposed match no longer steps.
+    match.advance(performance.now() + 40);
+    expect(calls.ticked).toHaveLength(0);
+  });
+});

@@ -1,4 +1,5 @@
 import { HotseatMatch } from "./game/hotseat";
+import { OnlineMatch } from "./game/online";
 import { HotseatKeyboard } from "./input/hotseat-keyboard";
 import { KeyboardInput } from "./input/keyboard";
 import { Connection } from "./net/connection";
@@ -36,6 +37,7 @@ let generation = 0;
 // --- online session: the authoritative server over a WebSocket ---
 
 let connection: Connection | null = null;
+let online: OnlineMatch | null = null;
 let detachOnlineInput: (() => void) | null = null;
 
 function startOnline(): void {
@@ -43,20 +45,48 @@ function startOnline(): void {
   const keyboard = new KeyboardInput();
   detachOnlineInput = keyboard.attach((intent) => {
     conn.sendInput(intent.up, intent.down);
+    online?.setInput(intent);
   });
   conn.connect({
-    onWelcome: (playerId) => hud.setMode("online", playerId),
+    onWelcome: (playerId) => {
+      hud.setMode("online", playerId);
+      void armPrediction(playerId);
+    },
     onSnapshot: (state) => {
       latestState = state;
+      online?.reconcile(state);
     },
   });
   connection = conn;
   hud.setMode("online", null);
 }
 
+/**
+ * Turn on client-side prediction once the welcome tells us which paddle we
+ * control. Prediction is an enhancement: until it is armed (or if the WASM
+ * core fails to load) the client renders the authoritative snapshots as-is.
+ */
+async function armPrediction(playerId: number): Promise<void> {
+  const mine = generation;
+  try {
+    const match = await OnlineMatch.create();
+    if (mine !== generation) {
+      // The user switched modes while the WASM core was loading.
+      match.dispose();
+      return;
+    }
+    match.setPlayer(playerId);
+    online = match;
+  } catch (error) {
+    hud.setStatus(`Prediction unavailable: ${String(error)}`);
+  }
+}
+
 function stopOnline(): void {
   detachOnlineInput?.();
   detachOnlineInput = null;
+  online?.dispose();
+  online = null;
   connection?.close();
   connection = null;
 }
@@ -132,6 +162,10 @@ function animate(now: number): void {
   if (mode === "hotseat" && hotseat !== null && hotseatKeyboard !== null) {
     hotseat.setInputs(hotseatKeyboard.left, hotseatKeyboard.right);
     latestState = hotseat.advance(now);
+  }
+  if (mode === "online" && online !== null) {
+    // Render the prediction; it re-anchors to every authoritative snapshot.
+    latestState = online.advance(now) ?? latestState;
   }
   if (latestState !== null) {
     renderer.render(latestState);

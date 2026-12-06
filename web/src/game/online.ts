@@ -1,0 +1,88 @@
+import type { PaddleIntent } from "../input/keys";
+import type { GameState } from "../protocol";
+import init, { Game } from "../wasm/riposte_wasm";
+import { FixedTimestep } from "./fixed-timestep";
+
+/**
+ * An online match with client-side prediction (see ADR 0005).
+ *
+ * The server is authoritative: every snapshot re-anchors this match through
+ * {@link reconcile}, so prediction can only ever run ahead by the time
+ * between snapshots — the server always wins. Between snapshots the local WASM
+ * core steps with this player's own input; the opponent's paddle is held
+ * neutral because their input never reaches this client, so predicting it
+ * would be guessing.
+ *
+ * Created once per online session, then driven by the frame loop:
+ * {@link setPlayer} arms it when the welcome arrives, {@link setInput}
+ * records intent, {@link reconcile} re-anchors on every snapshot, and
+ * {@link advance} returns the state to render.
+ */
+export class OnlineMatch {
+  #game: Game;
+  #input: PaddleIntent = { up: false, down: false };
+  #playerId: number | null = null;
+  #clock = new FixedTimestep();
+
+  private constructor(game: Game) {
+    this.#game = game;
+  }
+
+  /** Load the WASM core and create a match awaiting its first snapshot. */
+  static async create(): Promise<OnlineMatch> {
+    await init();
+    return new OnlineMatch(new Game());
+  }
+
+  /**
+   * Arm prediction for this player (`0` = left paddle, `1` = right, matching
+   * the server's slot order). Until then {@link advance} predicts nothing and
+   * the client renders raw snapshots.
+   */
+  setPlayer(playerId: number): void {
+    this.#playerId = playerId;
+    this.#clock.start(performance.now());
+  }
+
+  /** Record this player's intent; consumed by the next predicted tick. */
+  setInput(intent: PaddleIntent): void {
+    this.#input = { up: intent.up, down: intent.down };
+  }
+
+  /**
+   * Re-anchor to an authoritative snapshot. The server's state replaces the
+   * prediction wholesale — prediction may run ahead, never diverge.
+   */
+  reconcile(state: GameState): void {
+    this.#game.reconcile(JSON.stringify(state));
+  }
+
+  /**
+   * Step the prediction up to wall-clock `nowMs` and return the state to
+   * render, or `null` before {@link setPlayer} arms the match.
+   */
+  advance(nowMs: number): GameState | null {
+    if (this.#playerId === null) {
+      return null;
+    }
+    this.#clock.advance(nowMs, () => this.#step());
+    return JSON.parse(this.#game.state_json()) as GameState;
+  }
+
+  /** Free the WASM match. */
+  dispose(): void {
+    this.#clock.stop();
+    this.#game.free();
+  }
+
+  #step(): void {
+    const { up, down } = this.#input;
+    // The opponent's paddle is held neutral: their input never reaches this
+    // client (ADR 0005).
+    if (this.#playerId === 0) {
+      this.#game.tick(up, down, false, false);
+    } else {
+      this.#game.tick(false, false, up, down);
+    }
+  }
+}

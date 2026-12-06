@@ -1,12 +1,7 @@
-import { TICK_RATE } from "../constants";
 import type { PaddleIntent } from "../input/keys";
 import type { GameState } from "../protocol";
 import init, { Game } from "../wasm/riposte_wasm";
-
-const TICK_MS = 1000 / TICK_RATE;
-// Cap catch-up after a stalled frame (e.g. a backgrounded tab) so one
-// animation frame can never run thousands of ticks.
-const MAX_TICKS_PER_FRAME = 8;
+import { FixedTimestep } from "./fixed-timestep";
 
 /**
  * A local match simulated in the browser through the WASM core — no server.
@@ -21,9 +16,7 @@ export class HotseatMatch {
   #game: Game;
   #left: PaddleIntent = { up: false, down: false };
   #right: PaddleIntent = { up: false, down: false };
-  #running = false;
-  #lastMs = 0;
-  #carryMs = 0;
+  #clock = new FixedTimestep();
 
   private constructor(game: Game) {
     this.#game = game;
@@ -38,9 +31,7 @@ export class HotseatMatch {
   /** Begin play, serving toward player 2 (the server's convention). */
   start(): void {
     this.#game.start(true);
-    this.#running = true;
-    this.#lastMs = performance.now();
-    this.#carryMs = 0;
+    this.#clock.start(performance.now());
   }
 
   /** Record each paddle's intent; consumed by the next {@link advance}. */
@@ -54,22 +45,10 @@ export class HotseatMatch {
    * and return the current state for rendering.
    */
   advance(nowMs: number): GameState {
-    if (this.#running) {
-      this.#carryMs += nowMs - this.#lastMs;
-      this.#lastMs = nowMs;
-      let ticks = 0;
-      while (this.#carryMs >= TICK_MS && ticks < MAX_TICKS_PER_FRAME) {
-        this.#step();
-        ticks += 1;
-      }
-      if (this.#carryMs >= TICK_MS) {
-        // Fell too far behind to catch up; drop the backlog.
-        this.#carryMs = 0;
-      }
-    }
+    this.#clock.advance(nowMs, () => this.#step());
     const state = JSON.parse(this.#game.state_json()) as GameState;
     if (state.status === "Finished") {
-      this.#running = false;
+      this.#clock.stop();
     }
     return state;
   }
@@ -77,11 +56,10 @@ export class HotseatMatch {
   /** Free the WASM match. */
   dispose(): void {
     this.#game.free();
-    this.#running = false;
+    this.#clock.stop();
   }
 
   #step(): void {
     this.#game.tick(this.#left.up, this.#left.down, this.#right.up, this.#right.down);
-    this.#carryMs -= TICK_MS;
   }
 }

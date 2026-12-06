@@ -54,6 +54,22 @@ impl Game {
     pub fn state_json(&self) -> String {
         serde_json::to_string(&self.state).expect("GameState is always serialisable")
     }
+
+    /// Re-anchor this match to an authoritative snapshot, so client-side
+    /// prediction reconciles with the server instead of drifting from it.
+    ///
+    /// Returns `false` only when the snapshot cannot be parsed — which never
+    /// happens for a snapshot this client received or produced; the `bool`
+    /// keeps the binding total instead of panicking on malformed input.
+    pub fn reconcile(&mut self, state_json: &str) -> bool {
+        match serde_json::from_str::<GameState>(state_json) {
+            Ok(state) => {
+                self.state = state;
+                true
+            }
+            Err(_) => false,
+        }
+    }
 }
 
 impl Default for Game {

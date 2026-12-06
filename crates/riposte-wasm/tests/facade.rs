@@ -99,6 +99,38 @@ fn inputs_move_both_paddles() {
 }
 
 #[test]
+fn reconcile_reanchors_to_the_authoritative_state() {
+    // Drive a match away from its initial state, then re-anchor a fresh game
+    // to that state: the client's prediction reconciles with the server this
+    // way, with no drift.
+    let mut authoritative = Game::new();
+    authoritative.start(true);
+    for _ in 0..30 {
+        authoritative.tick(true, false, false, false);
+    }
+    let json = authoritative.state_json();
+
+    let mut local = Game::new();
+    assert!(local.reconcile(&json), "a server snapshot must reconcile");
+    assert_eq!(local.state_json(), json);
+    // The re-anchored game keeps simulating from the authoritative state.
+    local.tick(false, false, false, false);
+    assert_ne!(local.state_json(), json);
+}
+
+#[test]
+fn reconcile_rejects_malformed_state_and_leaves_the_game_untouched() {
+    let mut game = Game::new();
+    let before = game.state_json();
+    assert!(!game.reconcile("not json"));
+    assert_eq!(
+        game.state_json(),
+        before,
+        "a rejected snapshot changes nothing"
+    );
+}
+
+#[test]
 fn a_deterministic_match_reaches_finished() {
     // Park the left paddle at the top: every serve it concedes passes it by,
     // so the right player runs away with the match. The sim has no RNG, so
