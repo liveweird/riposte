@@ -44,6 +44,8 @@ wasm-bindgen (see [ADR 0004](./adr/0004-hotseat-via-webassembly.md)).
 
 - The **simulation** never touches the DOM, the clock, or a socket.
 - The **renderer** never mutates simulation state; it only reads snapshots.
+- The **soundscape** rides the renderer's inferred events; audio never touches
+  the simulation ([ADR 0010](./adr/0010-sound.md)).
 - **Transport** (local keyboard vs WebSocket vs CPU policy) is swappable behind
   the same simulation API.
 
@@ -138,3 +140,7 @@ the core to fixed-point integers — the public contract and API stay the same.
   with renderer-side juice (trail, particles, screen shake, score pop); the
   sim and the contract are untouched
   ([ADR 0009](./adr/0009-rich-gfx.md)).
+- **4c — sound:** done — a synthesised soundscape (serve, paddle hit, wall
+  bounce, score) on the renderer's inferred events, with a persisted mute
+  toggle; no contract change
+  ([ADR 0010](./adr/0010-sound.md)).

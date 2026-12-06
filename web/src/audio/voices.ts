@@ -1,0 +1,42 @@
+import type { GameEvent } from "../render/events";
+
+/** A synthesised voice: everything the engine needs to play one sound. */
+export interface Voice {
+  /** Oscillator waveform. */
+  wave: OscillatorType;
+  /** Start frequency, in hertz. */
+  freq: number;
+  /** End frequency of the glide; omitted for a steady tone. */
+  glide?: number;
+  /** How long the sound lasts, in seconds. */
+  duration: number;
+  /** Peak loudness, 0 to 1. */
+  gain: number;
+}
+
+// Voice tuning (rendering-only choices; the sim knows none of this). The
+// soundscape is deliberately small: one voice per event, no assets.
+const SERVE: Voice = { wave: "sine", freq: 240, glide: 480, duration: 0.14, gain: 0.2 };
+const PADDLE_HIT: Voice = { wave: "triangle", freq: 190, glide: 130, duration: 0.1, gain: 0.5 };
+const WALL_BOUNCE: Voice = { wave: "sine", freq: 540, duration: 0.05, gain: 0.3 };
+const SCORE: Voice = { wave: "triangle", freq: 330, glide: 660, duration: 0.4, gain: 0.45 };
+
+/**
+ * The voice for one derived event.
+ *
+ * Pure data — the switch is exhaustive, so a new event kind cannot slip
+ * through unsounded — and free of the Web Audio API, which keeps the mapping
+ * unit-testable; the engine that schedules the voices is the thin shell.
+ */
+export function voiceFor(event: GameEvent): Voice {
+  switch (event.kind) {
+    case "serve":
+      return SERVE;
+    case "paddle-hit":
+      return PADDLE_HIT;
+    case "wall-bounce":
+      return WALL_BOUNCE;
+    case "score":
+      return SCORE;
+  }
+}

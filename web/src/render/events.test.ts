@@ -39,12 +39,13 @@ describe("deriveEvents", () => {
     expect(events[0].kind).toBe("paddle-hit");
   });
 
-  it("reports the serve as nothing", () => {
+  it("reports the serve when the ball leaves rest", () => {
     const events = deriveEvents(
-      matchState({ ball: { pos: { x: 16, y: 9 }, vel: { x: 0, y: 0 } } }),
-      matchState({ ball: { pos: { x: 16, y: 9 }, vel: { x: 16, y: 0 } } }),
+      matchState({ ball: { pos: { x: 16, y: 9 }, vel: { x: 0, y: 0 } }, serve_ticks: 10 }),
+      matchState({ ball: { pos: { x: 16, y: 9 }, vel: { x: 16, y: 0 } }, serve_ticks: 0 }),
     );
-    expect(events).toEqual([]);
+    // Rest -> motion is exact: only the serve starts the ball.
+    expect(events).toEqual([{ kind: "serve" }]);
   });
 
   it("reports a point for the scoring side, at the edge the ball left", () => {

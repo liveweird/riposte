@@ -1,3 +1,4 @@
+import { AudioEngine } from "./audio/engine";
 import { type CpuDifficulty, CpuMatch } from "./game/cpu";
 import { HotseatMatch } from "./game/hotseat";
 import { OnlineMatch } from "./game/online";
@@ -18,7 +19,15 @@ const hotseatButton = document.querySelector<HTMLButtonElement>("#mode-hotseat")
 const cpuButton = document.querySelector<HTMLButtonElement>("#mode-cpu");
 const difficultySelect = document.querySelector<HTMLSelectElement>("#cpu-difficulty");
 const rematchButton = document.querySelector<HTMLButtonElement>("#rematch");
-if (!onlineButton || !hotseatButton || !cpuButton || !difficultySelect || !rematchButton) {
+const soundButton = document.querySelector<HTMLButtonElement>("#sound");
+if (
+  !onlineButton ||
+  !hotseatButton ||
+  !cpuButton ||
+  !difficultySelect ||
+  !rematchButton ||
+  !soundButton
+) {
   throw new Error("mode controls not found");
 }
 // Grouped after the guard so every use site is non-null without assertions.
@@ -28,9 +37,24 @@ const controls = {
   cpu: cpuButton,
   difficulty: difficultySelect,
   rematch: rematchButton,
+  sound: soundButton,
 };
 
-const renderer = new Renderer(canvas);
+// --- audio: one voice per derived event (ADR 0010) ---
+
+/** The localStorage key holding the sound preference. */
+const SOUND_KEY = "riposte.sound";
+
+const audio = new AudioEngine();
+// Browsers only allow audio after a user gesture; the first click or keypress
+// unlocks it.
+const unlock = () => audio.unlock();
+document.addEventListener("pointerdown", unlock, { once: true });
+document.addEventListener("keydown", unlock, { once: true });
+// The sound preference persists between visits.
+audio.muted = localStorage.getItem(SOUND_KEY) === "off";
+
+const renderer = new Renderer(canvas, (events) => audio.play(events));
 const hud = new Hud();
 
 let mode: Mode = "online";
@@ -211,6 +235,20 @@ controls.difficulty.addEventListener("change", () => {
     void setMode("cpu");
   }
 });
+
+/** Label the sound toggle and keep its accessibility state honest. */
+function updateSoundButton(): void {
+  controls.sound.textContent = audio.muted ? "Sound: off" : "Sound: on";
+  controls.sound.setAttribute("aria-pressed", String(!audio.muted));
+}
+controls.sound.addEventListener("click", () => {
+  audio.muted = !audio.muted;
+  // Unmuting is itself a gesture: resume the context if it is still locked.
+  audio.unlock();
+  localStorage.setItem(SOUND_KEY, audio.muted ? "off" : "on");
+  updateSoundButton();
+});
+updateSoundButton();
 
 // --- frame loop ---
 

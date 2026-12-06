@@ -54,6 +54,10 @@ export class Effects {
   /** Fire the juice for one derived event. */
   fire(event: GameEvent): void {
     switch (event.kind) {
+      case "serve":
+        // The serve is heard, not seen: the ball is already centred and the
+        // trail fades naturally during the hold.
+        break;
       case "paddle-hit":
         this.#burst(event.at, PADDLE_HIT_COUNT, PADDLE_HIT_SPEED);
         this.#addShake(PADDLE_HIT_SHAKE);

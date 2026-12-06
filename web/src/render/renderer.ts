@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import type { GameState } from "../protocol";
 import { Effects } from "./effects";
-import { deriveEvents } from "./events";
+import { deriveEvents, type GameEvent } from "./events";
 import { GameScene } from "./scene";
 
 const CANVAS_WIDTH = 960;
@@ -14,6 +14,10 @@ const MAX_DT = 0.1;
  * and drives one frame per call (ADR 0009). Everything with logic — the
  * scene, the event inference, the effects — lives in tested modules; this
  * class only wires them to the canvas.
+ *
+ * The derived events are also handed to `onEvents` (ADR 0010), so audio and
+ * any future listener ride the one inference instead of diffing snapshots
+ * themselves.
  */
 export class Renderer {
   #gl: THREE.WebGLRenderer;
@@ -21,14 +25,16 @@ export class Renderer {
   #effects = new Effects();
   #previous: GameState | null = null;
   #lastMs: number | null = null;
+  #onEvents: ((events: GameEvent[]) => void) | null;
 
-  constructor(canvas: HTMLCanvasElement) {
+  constructor(canvas: HTMLCanvasElement, onEvents: ((events: GameEvent[]) => void) | null = null) {
     this.#gl = new THREE.WebGLRenderer({ canvas, antialias: true });
     this.#gl.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     this.#gl.setSize(CANVAS_WIDTH, CANVAS_HEIGHT);
     this.#gl.shadowMap.enabled = true;
     this.#gl.shadowMap.type = THREE.PCFSoftShadowMap;
     this.#scene = new GameScene(CANVAS_WIDTH / CANVAS_HEIGHT);
+    this.#onEvents = onEvents;
   }
 
   /** Draw one authoritative state, firing and ageing the juice around it. */
@@ -38,9 +44,11 @@ export class Renderer {
     this.#lastMs = nowMs;
 
     if (this.#previous !== null) {
-      for (const event of deriveEvents(this.#previous, state)) {
+      const events = deriveEvents(this.#previous, state);
+      for (const event of events) {
         this.#effects.fire(event);
       }
+      this.#onEvents?.(events);
     }
     this.#previous = state;
     this.#effects.trackBall(state.ball.pos.x, state.ball.pos.y);

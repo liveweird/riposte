@@ -16,12 +16,14 @@ export interface CourtPoint {
  * The simulation stays pure — it reports no events — so the renderer infers
  * them from the state diff. The inference is exact for the sim's velocity
  * rules: horizontal travel reverses only on a paddle rebound, vertical travel
- * reverses only on a wall bounce, and a point resets the ball to rest. One
- * documented limitation: a wall bounce on the same tick as a point goes
- * unreported — the point's velocity reset overwrites the bounce's signature —
- * and the score burst covers the moment anyway.
+ * reverses only on a wall bounce, the ball leaves rest only on a serve, and a
+ * point resets the ball to rest. One documented limitation: a wall bounce on
+ * the same tick as a point goes unreported — the point's velocity reset
+ * overwrites the bounce's signature — and the score burst covers the moment
+ * anyway.
  */
 export type GameEvent =
+  | { kind: "serve" }
   | { kind: "paddle-hit"; side: Side; at: CourtPoint }
   | { kind: "wall-bounce"; at: CourtPoint }
   | { kind: "score"; scorer: Side; at: CourtPoint };
@@ -32,10 +34,14 @@ export function deriveEvents(previous: GameState, current: GameState): GameEvent
   const before = previous.ball.vel;
   const after = current.ball.vel;
 
-  // A paddle rebound is the only thing that reverses horizontal travel; a
-  // wall bounce reverses vertical travel only when the horizontal travel did
-  // not reverse (a rebound rewrites the whole velocity).
-  if (before.x * after.x < 0) {
+  // The ball leaves rest only on a serve (both the match opening and the
+  // hold after a point leave it at zero), so rest -> motion is exact.
+  if (before.x === 0 && after.x !== 0) {
+    events.push({ kind: "serve" });
+  } else if (before.x * after.x < 0) {
+    // A paddle rebound is the only thing that reverses horizontal travel; a
+    // wall bounce reverses vertical travel only when the horizontal travel
+    // did not reverse (a rebound rewrites the whole velocity).
     events.push({
       kind: "paddle-hit",
       side: before.x < 0 ? "left" : "right",
