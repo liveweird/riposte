@@ -5,10 +5,12 @@
 //! the next state, with no I/O. It compiles to both native (the authoritative
 //! server) and WebAssembly (the browser client).
 
+pub mod cpu;
 pub mod input;
 pub mod sim;
 pub mod state;
 
+pub use cpu::{Cpu, Difficulty};
 pub use input::Input;
 pub use sim::tick;
 pub use state::{Ball, GameState, MatchStatus, Paddle, Score, Vec2};

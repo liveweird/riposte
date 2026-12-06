@@ -1,6 +1,6 @@
 [package]
 name = "riposte-wasm"
-description = "WebAssembly bindings exposing the Riposte sim core to the browser (hotseat mode)."
+description = "WebAssembly bindings exposing the Riposte sim core to the browser (hotseat and vs-CPU modes)."
 version.workspace = true
 edition.workspace = true
 
