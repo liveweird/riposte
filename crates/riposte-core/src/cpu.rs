@@ -7,8 +7,11 @@
 //! match.
 
 use crate::input::Input;
-use crate::sim::{BALL_RADIUS, COURT_HEIGHT, COURT_WIDTH, PADDLE_INSET};
-use crate::state::{Ball, GameState};
+use crate::sim::{
+    BALL_RADIUS, COURT_HEIGHT, COURT_WIDTH, PADDLE_INSET, PADDLE_POWERUP_DRIFT_SPEED,
+    POWERUP_RADIUS,
+};
+use crate::state::{Ball, GameState, PowerUp};
 use serde::{Deserialize, Serialize};
 use std::cmp::Ordering;
 use ts_rs::TS;
@@ -29,6 +32,31 @@ pub enum Difficulty {
     Hard,
 }
 
+/// How the CPU treats the paddle power-ups drifting toward its plane. The tier
+/// decides the sense: the easiest tier plays blind, the middle tier is wary,
+/// and the hardest tier hunts (ADR 0013).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PowerupSense {
+    /// Pure Pong: the drops are invisible to it.
+    Blind,
+    /// Slides away from traps, and snatches pickups only in the safe gaps
+    /// between rallies.
+    Wary,
+    /// Hunts pickups by weighing each drop's urgency against the ball's, and
+    /// slides away from traps.
+    Hunting,
+}
+
+/// How close a trap must be — in seconds of drift — before the CPU slides away
+/// from it: close enough that standing still would spring it, far enough that
+/// the slide has time to pay off.
+const DODGE_WINDOW: f64 = 2.5;
+
+/// How far past a trap's reach the CPU's dodge target sits. It must exceed the
+/// steering deadband and one movement step, so the paddle comes to rest
+/// clearly clear of the trap instead of balancing on its edge.
+const DODGE_CLEARANCE: f64 = 0.6;
+
 /// The CPU's tuning knobs, one set per difficulty tier.
 #[derive(Debug, Clone, Copy)]
 struct Tuning {
@@ -39,6 +67,8 @@ struct Tuning {
     /// ball's intercept offset by up to this much, so large values make it
     /// miss.
     aim_error: f64,
+    /// How the CPU treats the paddle power-ups drifting toward its plane.
+    powerup_sense: PowerupSense,
 }
 
 impl Difficulty {
@@ -48,14 +78,17 @@ impl Difficulty {
             Self::Easy => Tuning {
                 reaction_ticks: 30,
                 aim_error: 2.2,
+                powerup_sense: PowerupSense::Blind,
             },
             Self::Medium => Tuning {
                 reaction_ticks: 15,
                 aim_error: 1.0,
+                powerup_sense: PowerupSense::Wary,
             },
             Self::Hard => Tuning {
                 reaction_ticks: 4,
                 aim_error: 0.4,
+                powerup_sense: PowerupSense::Hunting,
             },
         }
     }
@@ -121,9 +154,9 @@ impl Cpu {
     /// The input for one tick, given the state *before* the tick.
     #[must_use]
     pub fn input(&mut self, state: &GameState) -> Input {
+        // The ball's demand, always computed: it refreshes the aim on the
+        // reaction cadence, and recentres when nothing approaches.
         if let Some(ball) = most_threatening(state) {
-            // A ball is coming at the CPU: refresh the aim on the reaction
-            // cadence, then steer toward it.
             if self.cooldown == 0 {
                 self.target = intercept_y(ball) + self.rng.unit() * self.tuning.aim_error;
                 self.cooldown = self.tuning.reaction_ticks;
@@ -137,14 +170,97 @@ impl Cpu {
             self.target = COURT_HEIGHT / 2.0;
             self.cooldown = 0;
         }
-        steer(state.right_paddle.y, self.target)
+        // A drop drifting toward the CPU's plane can override the ball's
+        // demand, per the tier's sense (ADR 0013).
+        let target = self.powerup_target(state).unwrap_or(self.target);
+        steer(state.right_paddle.y, target)
+    }
+
+    /// The power-up's demand on the paddle, if this tier's sense acts on the
+    /// drop drifting toward the CPU's plane. `None` leaves the paddle to the
+    /// ball.
+    fn powerup_target(&self, state: &GameState) -> Option<f64> {
+        let drop = drifting_drop(state)?;
+        match self.tuning.powerup_sense {
+            PowerupSense::Blind => None,
+            PowerupSense::Wary | PowerupSense::Hunting => {
+                if drop.kind.positive() {
+                    // A pickup: snatch it when this tier's hunting says so.
+                    self.hunt(state, &drop).then(|| drop.pos.y)
+                } else if drop_seconds(&drop) < DODGE_WINDOW {
+                    // A trap is close: hold the ball's demand, but just clear
+                    // of the drop's reach, so the paddle never springs it.
+                    Some(clear_of(self.target, &drop, state))
+                } else {
+                    None
+                }
+            }
+        }
+    }
+
+    /// Whether this tier snatches the beneficial drop: the wary tier only in
+    /// the safe gaps between rallies, the hunting tier whenever the drop
+    /// outranks the ball in urgency.
+    fn hunt(&self, state: &GameState, drop: &PowerUp) -> bool {
+        match self.tuning.powerup_sense {
+            PowerupSense::Wary => most_threatening(state).is_none(),
+            PowerupSense::Hunting => match most_threatening(state) {
+                None => true,
+                Some(ball) => drop_seconds(drop) < ball_seconds(ball),
+            },
+            PowerupSense::Blind => false,
+        }
+    }
+}
+
+/// The paddle power-up drifting toward the CPU's plane that will dock soonest.
+/// Ball power-ups sit still, and drops left of centre drift away from the CPU,
+/// so neither is the CPU's to chase.
+fn drifting_drop(state: &GameState) -> Option<PowerUp> {
+    state
+        .power_ups
+        .iter()
+        .filter(|power_up| !power_up.kind.sprung_by_ball() && power_up.pos.x >= COURT_WIDTH / 2.0)
+        .min_by(|a, b| {
+            drop_seconds(a)
+                .partial_cmp(&drop_seconds(b))
+                .unwrap_or(Ordering::Equal)
+        })
+        .copied()
+}
+
+/// Seconds until the drop docks at the CPU's plane.
+fn drop_seconds(drop: &PowerUp) -> f64 {
+    let plane = COURT_WIDTH - PADDLE_INSET;
+    (plane - drop.pos.x) / PADDLE_POWERUP_DRIFT_SPEED
+}
+
+/// Seconds until the ball reaches the CPU's plane.
+fn ball_seconds(ball: &Ball) -> f64 {
+    let plane = COURT_WIDTH - PADDLE_INSET;
+    (plane - ball.pos.x) / ball.vel.x
+}
+
+/// The ball's demand, shifted just clear of a close trap's reach if it sits
+/// inside it: the paddle defends and dodges at once.
+fn clear_of(ball_target: f64, drop: &PowerUp, state: &GameState) -> f64 {
+    let reach = state.right_paddle.height / 2.0 + POWERUP_RADIUS;
+    let half = state.right_paddle.height / 2.0;
+    let drop_y = drop.pos.y;
+    if (ball_target - drop_y).abs() <= reach {
+        if ball_target >= drop_y {
+            (drop_y + reach + DODGE_CLEARANCE).min(COURT_HEIGHT - half)
+        } else {
+            (drop_y - reach - DODGE_CLEARANCE).max(half)
+        }
+    } else {
+        ball_target
     }
 }
 
 /// The ball most threatening to the CPU's paddle: the approaching ball that
 /// will reach the paddle's plane soonest. With several balls (an extra ball,
-/// a toxic ball), the most urgent one wins; power-up spawns are ignored — the
-/// CPU plays pure Pong (ADR 0013).
+/// a toxic ball), the most urgent one wins.
 fn most_threatening(state: &GameState) -> Option<&Ball> {
     let plane = COURT_WIDTH - PADDLE_INSET;
     state
@@ -202,8 +318,8 @@ fn intercept_y(ball: &Ball) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::sim::tick;
-    use crate::state::{MatchStatus, Vec2};
+    use crate::sim::{POWERUP_LIFETIME_TICKS, tick};
+    use crate::state::{MatchStatus, PowerUpKind, Vec2};
 
     fn playing() -> GameState {
         let mut state = GameState::new();
@@ -319,5 +435,125 @@ mod tests {
         // Zero is xorshift's fixed point; the seed mask must defeat it.
         let mut rng = Rng::new(0);
         assert_ne!(rng.next_u64(), 0);
+    }
+
+    // --- Milestone 6: power-up awareness (ADR 0013) ---
+
+    #[test]
+    fn the_tiers_give_the_cpu_its_powerup_sense() {
+        assert_eq!(Difficulty::Easy.tuning().powerup_sense, PowerupSense::Blind);
+        assert_eq!(
+            Difficulty::Medium.tuning().powerup_sense,
+            PowerupSense::Wary
+        );
+        assert_eq!(
+            Difficulty::Hard.tuning().powerup_sense,
+            PowerupSense::Hunting
+        );
+    }
+
+    #[test]
+    fn the_blind_tier_ignores_a_pickup() {
+        let mut state = playing();
+        // The ball travels away, so the CPU's ball demand is to recentre (9).
+        state.balls[0].pos = Vec2 { x: 16.0, y: 9.0 };
+        state.balls[0].vel = Vec2 { x: -16.0, y: 0.0 };
+        // A beneficial drop drifts toward the CPU's plane, high on the court.
+        state.power_ups.push(PowerUp {
+            kind: PowerUpKind::PaddleLonger,
+            pos: Vec2 { x: 20.0, y: 15.0 },
+            ticks: POWERUP_LIFETIME_TICKS,
+        });
+        // The paddle starts high (13): recentring pulls it down toward 9,
+        // hunting would pull it up toward the drop. The blind tier recentres.
+        state.right_paddle.y = 13.0;
+        let mut cpu = Cpu::new(Difficulty::Easy, 42);
+        for _ in 0..30 {
+            let input = cpu.input(&state);
+            tick(&mut state, Input::neutral(), input);
+        }
+        assert!(
+            state.right_paddle.y < 13.0,
+            "the blind tier recentres, ignoring the drop"
+        );
+    }
+
+    #[test]
+    fn the_wary_tier_hunts_a_pickup_in_a_safe_gap() {
+        let mut state = playing();
+        state.balls[0].pos = Vec2 { x: 16.0, y: 9.0 };
+        state.balls[0].vel = Vec2 { x: -16.0, y: 0.0 };
+        state.power_ups.push(PowerUp {
+            kind: PowerUpKind::PaddleLonger,
+            pos: Vec2 { x: 20.0, y: 15.0 },
+            ticks: POWERUP_LIFETIME_TICKS,
+        });
+        state.right_paddle.y = 13.0;
+        let mut cpu = Cpu::new(Difficulty::Medium, 42);
+        for _ in 0..30 {
+            let input = cpu.input(&state);
+            tick(&mut state, Input::neutral(), input);
+        }
+        assert!(
+            state.right_paddle.y > 13.0,
+            "the wary tier rises to snatch the drop in the safe gap"
+        );
+    }
+
+    #[test]
+    fn the_cpu_slides_away_from_a_close_trap() {
+        let mut state = playing();
+        // The ball travels away: the CPU's ball demand is to recentre (9).
+        state.balls[0].pos = Vec2 { x: 16.0, y: 9.0 };
+        state.balls[0].vel = Vec2 { x: -16.0, y: 0.0 };
+        // A harmful trap drifts toward the CPU's plane, close enough to be
+        // imminent, sitting right on the recentre line.
+        state.power_ups.push(PowerUp {
+            kind: PowerUpKind::PaddleSlower,
+            pos: Vec2 { x: 29.0, y: 9.0 },
+            ticks: POWERUP_LIFETIME_TICKS,
+        });
+        state.right_paddle.y = 9.0;
+        let mut cpu = Cpu::new(Difficulty::Medium, 42);
+        for _ in 0..45 {
+            let input = cpu.input(&state);
+            tick(&mut state, Input::neutral(), input);
+        }
+        assert!(
+            state.power_ups.is_empty(),
+            "the trap was wasted, not caught"
+        );
+        assert!(
+            state.right_paddle.effects.is_empty(),
+            "the CPU slid clear of the trap"
+        );
+    }
+
+    #[test]
+    fn the_hunting_tier_weighs_a_drop_against_the_ball() {
+        // A ball approaches with its intercept low (5); a beneficial drop docks
+        // sooner, high (15). The hunting tier weighs the drop over the ball and
+        // rises; the wary tier holds the ball's demand and sinks.
+        let run = |difficulty: Difficulty| {
+            let mut state = playing();
+            state.balls[0].pos = Vec2 { x: 10.0, y: 5.0 };
+            state.balls[0].vel = Vec2 { x: 16.0, y: 0.0 };
+            state.power_ups.push(PowerUp {
+                kind: PowerUpKind::PaddleLonger,
+                pos: Vec2 { x: 29.0, y: 15.0 },
+                ticks: POWERUP_LIFETIME_TICKS,
+            });
+            state.right_paddle.y = 13.0;
+            let mut cpu = Cpu::new(difficulty, 42);
+            for _ in 0..30 {
+                let input = cpu.input(&state);
+                tick(&mut state, Input::neutral(), input);
+            }
+            state.right_paddle.y
+        };
+        let hard = run(Difficulty::Hard);
+        let medium = run(Difficulty::Medium);
+        assert!(hard > 13.0, "the hunting tier rises to the drop");
+        assert!(medium < 13.0, "the wary tier holds the ball's demand");
     }
 }
