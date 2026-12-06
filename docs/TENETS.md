@@ -63,6 +63,9 @@ numbered ADRs are the decision log; this file is the current rulebook.
 ### TypeScript
 - `strict: true`; no `any` (use `unknown` + narrowing).
 - Biome for lint **and** format (one tool, one config).
+- The wire contract (`web/src/protocol.ts`) is generated from Rust via
+  `make contract` — never hand-edited; CI fails if regenerating it changes
+  the file ([ADR 0007](./adr/0007-generated-contract.md)).
 - Modules grouped by feature: `render/`, `input/`, `net/`, `ai/`.
 
 ### General
@@ -83,3 +86,6 @@ Current ADRs:
 - **0002** — Multiplayer model: online-authoritative from the start.
 - **0003** — Deployment topology: two services (nginx + server).
 - **0004** — Hotseat mode: the sim core runs in the browser via WASM.
+- **0005** — Client prediction: predict with own input, re-anchor on every snapshot.
+- **0006** — Serve rules: a short hold after each point; rally pacing documented.
+- **0007** — The contract is generated from Rust and committed; CI fails on drift.

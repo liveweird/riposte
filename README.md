@@ -50,7 +50,12 @@ Prereqs: Rust (stable) and Node. For hotseat development also the
 ```sh
 make check    # full Rust gate: format check + clippy + tests
 make wasm     # generate web/src/wasm bindings (gitignored build artifact)
+make contract # regenerate web/src/protocol.ts from the Rust contract
 ```
+
+The contract types are generated, never hand-edited: after changing the Rust
+contract, run `make contract` (it needs `web/node_modules`) — CI fails if
+regenerating the committed file changes it.
 
 Web gates, from `web/`: `npm run check` (Biome), `npm run typecheck`,
 `npm test` (unit tests), `npm run build`. Run `make wasm` once before the

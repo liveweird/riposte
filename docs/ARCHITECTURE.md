@@ -93,10 +93,10 @@ Two humans share one machine; no server is involved ([ADR 0004](./adr/0004-hotse
 4. A finished match is restarted by creating a fresh `Game` (the Rematch
    button); switching modes tears the other session down completely.
 
-> **Transitional note.** The web client's TypeScript types (`web/src/protocol.ts`)
-> are a hand-mirrored copy of the Rust contract, marked with a `TODO(contract)`.
-> Tenet 1 requires them to be *generated* from Rust via `ts-rs`; that codegen
-> lands before the mirror is trusted beyond Milestone 1.
+> **Contract generation.** The web client's TypeScript types
+> (`web/src/protocol.ts`) are generated from the Rust contract via `ts-rs`
+> (`make contract`) and committed; CI fails if regenerating them changes the
+> file ([ADR 0007](./adr/0007-generated-contract.md)).
 
 ## Determinism note
 
