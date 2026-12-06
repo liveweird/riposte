@@ -14,6 +14,7 @@ export class Hud {
   #score: HTMLElement;
   #indicator: HTMLElement;
   #status: HTMLElement;
+  #version: HTMLElement;
   #lastScore: Score | null = null;
   #lastStatus: string | null = null;
 
@@ -21,12 +22,17 @@ export class Hud {
     const score = document.querySelector<HTMLElement>("#hud-score");
     const indicator = document.querySelector<HTMLElement>("#hud-info");
     const status = document.querySelector<HTMLElement>("#hud-status");
-    if (!score || !indicator || !status) {
+    const version = document.querySelector<HTMLElement>("#hud-version");
+    if (!score || !indicator || !status || !version) {
       throw new Error("HUD elements not found");
     }
     this.#score = score;
     this.#indicator = indicator;
     this.#status = status;
+    this.#version = version;
+    // The build version never changes, so it is written once (ADR 0012 keeps
+    // the version the single source of truth: this is the package's own).
+    this.#version.textContent = `v${__APP_VERSION__}`;
   }
 
   /** Set the player indicator for the active mode. */

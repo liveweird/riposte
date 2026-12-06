@@ -51,6 +51,18 @@
         font-size: 0.9rem;
         opacity: 0.85;
       }
+      #hud-version {
+        position: absolute;
+        bottom: 0.5rem;
+        right: 0.75rem;
+        font-family: system-ui, sans-serif;
+        font-size: 0.7rem;
+        letter-spacing: 0.05rem;
+        opacity: 0.45;
+        color: #eaeaea;
+        pointer-events: none;
+        line-height: 1;
+      }
       #controls {
         position: absolute;
         top: 0.5rem;
@@ -97,6 +109,7 @@
         <button id="rematch" type="button" hidden>Rematch</button>
         <button id="sound" type="button" aria-pressed="true">Sound: on</button>
       </div>
+      <div id="hud-version"></div>
     </div>
     <script type="module" src="/src/main.ts"></script>
   </body>
