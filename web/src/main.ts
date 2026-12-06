@@ -248,5 +248,8 @@ function animate(now: number): void {
   );
 }
 
+// The surface re-fits to the screen whenever the viewport changes.
+window.addEventListener("resize", () => renderer.resize());
+
 void setMode("online");
 requestAnimationFrame(animate);

@@ -4,10 +4,19 @@ import { Effects } from "./effects";
 import { deriveEvents, type GameEvent } from "./events";
 import { GameScene } from "./scene";
 
-const CANVAS_WIDTH = 960;
-const CANVAS_HEIGHT = 540;
+// The court is 32×18 — sixteen by nine — so the canvas keeps that aspect and
+// takes the largest slice of the viewport it can: on a sixteen-by-nine screen
+// it fills the whole thing, on any other shape it letterboxes rather than
+// cropping the court or stretching the rally.
+const COURT_ASPECT = 960 / 540;
 // Cap the juice step so a backgrounded tab cannot age it in one jump.
 const MAX_DT = 0.1;
+
+/** The largest court-aspect rectangle that fits the viewport, in CSS pixels. */
+function fittedSize(): { width: number; height: number } {
+  const width = Math.min(window.innerWidth, window.innerHeight * COURT_ASPECT);
+  return { width, height: width / COURT_ASPECT };
+}
 
 /**
  * The GL shell: owns the WebGL renderer, the 3D scene, and the juice state,
@@ -18,6 +27,10 @@ const MAX_DT = 0.1;
  * The derived events are also handed to `onEvents` (ADR 0010), so audio and
  * any future listener ride the one inference instead of diffing snapshots
  * themselves.
+ *
+ * The surface sizes itself to the screen: {@link resize} takes the largest
+ * court-aspect rectangle the viewport allows, so the game uses all the space
+ * it can on any display.
  */
 export class Renderer {
   #gl: THREE.WebGLRenderer;
@@ -30,11 +43,19 @@ export class Renderer {
   constructor(canvas: HTMLCanvasElement, onEvents: ((events: GameEvent[]) => void) | null = null) {
     this.#gl = new THREE.WebGLRenderer({ canvas, antialias: true });
     this.#gl.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-    this.#gl.setSize(CANVAS_WIDTH, CANVAS_HEIGHT);
+    const { width, height } = fittedSize();
+    this.#gl.setSize(width, height);
     this.#gl.shadowMap.enabled = true;
     this.#gl.shadowMap.type = THREE.PCFSoftShadowMap;
-    this.#scene = new GameScene(CANVAS_WIDTH / CANVAS_HEIGHT);
+    this.#scene = new GameScene(COURT_ASPECT);
     this.#onEvents = onEvents;
+  }
+
+  /** Re-fit the surface to the viewport: the court keeps its aspect and takes
+   * the largest slice of the screen it can. */
+  resize(): void {
+    const { width, height } = fittedSize();
+    this.#gl.setSize(width, height);
   }
 
   /** Draw one authoritative state, firing and ageing the juice around it. */
