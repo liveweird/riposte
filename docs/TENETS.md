@@ -82,3 +82,4 @@ Current ADRs:
 - **0001** — Stack & architecture: polyglot monorepo, WASM shared core, Three.js.
 - **0002** — Multiplayer model: online-authoritative from the start.
 - **0003** — Deployment topology: two services (nginx + server).
+- **0004** — Hotseat mode: the sim core runs in the browser via WASM.

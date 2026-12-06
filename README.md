@@ -1,10 +1,11 @@
 # Riposte
 
-A two-player **Pong** clone that runs in the browser — online first, built on a
-deterministic Rust simulation core shared by the authoritative server and the
-WebAssembly client.
+A two-player **Pong** clone that runs in the browser — online against a
+server-authoritative Rust backend, or local hotseat with the same simulation
+core compiled to WebAssembly and run in the browser.
 
-> **Status:** Milestone 0 — contracts & quality scaffolding. Not yet playable.
+> **Status:** Milestone 2 — playable. Online play (two browsers) and local
+> hotseat (two players, one keyboard) both work.
 
 Two paddles, one ball, first to 11. It starts 2D and grows toward 3D; two human
 players now, a CPU opponent and richer GFX later.
@@ -34,22 +35,29 @@ riposte/
 ├── crates/
 │   ├── riposte-core/       # deterministic simulation (native + wasm)
 │   ├── riposte-protocol/   # WebSocket message contract
-│   └── riposte-server/     # authoritative game host (Axum)
-└── web/                    # TypeScript + Three.js client (milestone 1)
+│   ├── riposte-server/     # authoritative game host (Axum)
+│   └── riposte-wasm/       # wasm-bindgen facade for the browser
+└── web/                    # TypeScript + Three.js client
 ```
 
 ## Development
 
-Prereqs: Rust (stable) and Node.
+Prereqs: Rust (stable) and Node. For hotseat development also the
+`wasm32-unknown-unknown` target and the wasm-bindgen CLI matching the
+`wasm-bindgen` version in `Cargo.lock` (`brew install wasm-bindgen`).
 
 ```sh
-make check    # full gate: format check + clippy + tests
-make test     # run the test suite
-make lint     # clippy (warnings are errors)
-make fmt      # format
+make check    # full Rust gate: format check + clippy + tests
+make wasm     # generate web/src/wasm bindings (gitignored build artifact)
 ```
 
-Running the server/client end-to-end arrives with Milestone 1.
+Web gates, from `web/`: `npm run check` (Biome), `npm run typecheck`,
+`npm run build`. Run `make wasm` once before the first web gate on a fresh
+clone — the client imports the generated bindings.
+
+Play locally without Docker: `cargo run -p riposte-server` plus
+`npm run dev` in `web/`. For the packaged deployment, see
+[`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md).
 
 ## License
 

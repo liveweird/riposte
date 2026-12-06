@@ -36,7 +36,11 @@ Dependencies point one way only:
 | `riposte-core`      | Pure simulation: state, physics, scoring      | — (leaf)              |
 | `riposte-protocol`  | WebSocket message contract                    | `riposte-core`        |
 | `riposte-server`    | Authoritative game host (Axum)                | `core`, `protocol`    |
-| `riposte-web` (TS)  | Renderer + input + network client             | `core` (wasm), `protocol` |
+| `riposte-wasm`      | wasm-bindgen facade exposing the core to JS   | `core`                |
+| `riposte-web` (TS)  | Renderer + input + network client             | `wasm`, `protocol`    |
+
+The wasm path runs through `riposte-wasm` so `riposte-core` never depends on
+wasm-bindgen (see [ADR 0004](./adr/0004-hotseat-via-webassembly.md)).
 
 - The **simulation** never touches the DOM, the clock, or a socket.
 - The **renderer** never mutates simulation state; it only reads snapshots.
@@ -72,6 +76,19 @@ Dependencies point one way only:
 Client-side prediction and interpolation for smoothness are a later milestone;
 authority is never weakened to achieve them.
 
+## Data flow (hotseat match)
+
+Two humans share one machine; no server is involved ([ADR 0004](./adr/0004-hotseat-via-webassembly.md)):
+
+1. The client loads `riposte-wasm` (the sim core compiled to WebAssembly) and
+   creates a `Game`.
+2. A fixed-timestep loop in the browser ticks the core at `sim::TICK_RATE`,
+   feeding both paddles' keyboard intent (`W`/`S` left, arrows right).
+3. The loop renders `Game::state_json` — shaped exactly like the server's
+   `Snapshot` — through the same renderer, so one draw path covers both modes.
+4. A finished match is restarted by creating a fresh `Game` (the Rematch
+   button); switching modes tears the other session down completely.
+
 > **Transitional note.** The web client's TypeScript types (`web/src/protocol.ts`)
 > are a hand-mirrored copy of the Rust contract, marked with a `TODO(contract)`.
 > Tenet 1 requires them to be *generated* from Rust via `ts-rs`; that codegen
@@ -88,8 +105,10 @@ the core to fixed-point integers — the public contract and API stay the same.
 
 - **0 — contracts & quality scaffolding:** done — repo, tenets/ADRs, CI, lints,
   and the sim + protocol contracts.
-- **1 — web client + server wiring (this):** Three.js renderer, WS protocol, and
-  a playable online rally. The core is verified to compile to WASM; the client
-  renders server snapshots for now (WASM bindings arrive with prediction).
-- **2 — feel & polish:** prediction/interpolation, serve rules, rally tuning.
-- **3 — CPU opponent & richer GFX (incl. 3D).**
+- **1 — web client + server wiring:** done — Three.js renderer, WS protocol,
+  and a playable online rally.
+- **2 — local hotseat & HUD (this):** the `riposte-wasm` facade; two humans on
+  one keyboard with the core simulated in-browser; on-screen score and player
+  indicator.
+- **3 — feel & polish:** prediction/interpolation, serve rules, rally tuning.
+- **4 — CPU opponent & richer GFX (incl. 3D).**

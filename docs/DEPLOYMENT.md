@@ -41,6 +41,11 @@ push is needed; the manifests set `imagePullPolicy: IfNotPresent` to match.
 
 ## Notes
 
+- The `riposte-web` image is built from the **repo root** (not `web/`): a Rust
+  stage compiles `riposte-wasm` to WebAssembly and generates the JS bindings
+  before Vite bundles the client. Nothing binary is committed — the bindings
+  are regenerated from source on every image build (see
+  [ADR 0004](./adr/0004-hotseat-via-webassembly.md)).
 - The game server is **internal** in both setups. `riposte-web` (nginx) is the
   only published entry point; it serves the static client and proxies the
   WebSocket at `/ws` to `riposte-server:3000`.
