@@ -1,6 +1,11 @@
-# The server image needs only the Cargo workspace. Excluding the rest keeps the
-# build context small and stops build artefacts leaking into the image.
+# Build context is the repo root for both services; keep it lean.
 .git
-target
-docs
-web
+.github
+/target
+/docs
+/deploy
+/web/node_modules
+/web/dist
+# WASM bindings are generated inside the image from source, never copied
+# from the host (they are a gitignored build artifact locally).
+/web/src/wasm

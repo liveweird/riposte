@@ -24,3 +24,31 @@ jobs:
         run: cargo clippy --all-targets -- -D warnings
       - name: Test
         run: cargo test --all
+
+  web:
+    name: Web — bindings, Biome, TypeScript, build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+      # The wasm-bindgen CLI must match the library version pinned in
+      # Cargo.lock, so derive it from the lockfile instead of pinning twice.
+      - name: Install wasm-bindgen CLI
+        run: cargo install wasm-bindgen-cli --version "$(awk '/^name = "wasm-bindgen"$/{found=1;next} found && /^version = /{print;exit}' Cargo.lock | sed -e 's/.*"\(.*\)".*/\1/')"
+      - name: Generate WASM bindings
+        run: make wasm
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "26"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Web gates
+        working-directory: web
+        run: |
+          npm ci
+          npm run check
+          npm run typecheck
+          npm run build

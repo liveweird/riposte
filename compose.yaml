@@ -15,8 +15,10 @@ services:
 
   riposte-web:
     build:
-      context: ./web
-      dockerfile: Dockerfile
+      # Repo root, not web/: the image build compiles crates/riposte-wasm
+      # to WebAssembly before bundling the client (see web/Dockerfile).
+      context: .
+      dockerfile: web/Dockerfile
     image: riposte-web:latest
     ports:
       - "8000:80"
