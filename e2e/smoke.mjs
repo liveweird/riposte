@@ -112,6 +112,22 @@ async function main() {
   await nextMessage(bob, paddleMoved, "paddle movement seen by player 2");
   check(true, "player 2 receives the same snapshots");
 
+  // Player 2 never moves, so the ball rebounds off his centred paddle and
+  // passes player 1 (whose paddle is pinned at the top): player 2 scores.
+  // The point is followed by a serve delay, then a serve toward the conceder.
+  const scored = await nextMessage(
+    alice,
+    (m) => isSnapshot(m) && m.state.score.right === 1,
+    "first point",
+  );
+  check(scored.state.serve_ticks > 0, "a point is followed by a serve delay");
+  const served = await nextMessage(
+    alice,
+    (m) => isSnapshot(m) && m.state.serve_ticks === 0 && m.state.status === "Playing",
+    "serve after the delay",
+  );
+  check(served.state.ball.vel.x < 0, "the serve goes toward the player who conceded");
+
   // The server is full: a third connection must not be welcomed.
   let thirdWelcomed = false;
   const carol = await connect(URL).catch(() => null);

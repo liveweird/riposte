@@ -31,6 +31,13 @@ export interface GameState {
   left_paddle: Paddle;
   right_paddle: Paddle;
   score: Score;
+  /**
+   * Ticks until the next serve; 0 means the ball is live (or the match has
+   * not started). After a point the ball waits at centre for this many ticks.
+   */
+  serve_ticks: number;
+  /** Which side the ball will be served toward when the countdown ends. */
+  serve_right: boolean;
 }
 
 /** Messages a client sends to the server. */

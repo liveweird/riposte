@@ -52,4 +52,18 @@ pub struct GameState {
     pub left_paddle: Paddle,
     pub right_paddle: Paddle,
     pub score: Score,
+    /// Ticks until the next serve; `0` means the ball is live (or the match
+    /// has not started). After a point the ball waits at centre for this many
+    /// ticks before being served.
+    ///
+    /// `serde(default)` keeps snapshots from before this field existed
+    /// parseable: a missing countdown means "no pending serve", which is what
+    /// those snapshots meant anyway.
+    #[serde(default)]
+    pub serve_ticks: u32,
+    /// Which side the ball will be served toward once `serve_ticks` reaches
+    /// zero — the player who conceded the point. Only meaningful while
+    /// `serve_ticks` is non-zero.
+    #[serde(default)]
+    pub serve_right: bool,
 }

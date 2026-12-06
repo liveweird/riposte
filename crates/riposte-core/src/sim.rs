@@ -30,6 +30,10 @@ pub const MAX_BALL_SPEED: f64 = 40.0;
 pub const MAX_REBOUND_ANGLE: f64 = std::f64::consts::FRAC_PI_3;
 /// Points required to win the match.
 pub const WINNING_SCORE: u32 = 11;
+/// Ticks the ball waits at centre after a point before being served again
+/// (0.75 s at the tick rate): long enough for the conceding player to
+/// reposition, short enough to keep the rhythm.
+pub const SERVE_DELAY_TICKS: u32 = 45;
 
 impl GameState {
     /// A fresh match in [`MatchStatus::Waiting`], ball and paddles centred.
@@ -52,11 +56,17 @@ impl GameState {
                 y: COURT_HEIGHT / 2.0,
             },
             score: Score { left: 0, right: 0 },
+            serve_ticks: 0,
+            serve_right: true,
         }
     }
 
     /// Serve the ball toward `serve_right` and begin play.
+    ///
+    /// Play begins immediately — the serve delay only follows a point.
     pub fn start(&mut self, serve_right: bool) {
+        self.serve_right = serve_right;
+        self.serve_ticks = 0;
         let dir = if serve_right { 1.0 } else { -1.0 };
         self.ball.vel = Vec2 {
             x: dir * BALL_SPEED,
@@ -74,7 +84,10 @@ impl Default for GameState {
 
 /// Advance the simulation by exactly one tick.
 ///
-/// A no-op unless the match is [`MatchStatus::Playing`].
+/// A no-op unless the match is [`MatchStatus::Playing`]. While a serve is
+/// pending the ball waits at centre and the paddles keep moving; the final
+/// tick of the countdown serves toward the player recorded in
+/// [`GameState::serve_right`].
 pub fn tick(state: &mut GameState, left: Input, right: Input) {
     if state.status != MatchStatus::Playing {
         return;
@@ -83,7 +96,23 @@ pub fn tick(state: &mut GameState, left: Input, right: Input) {
     let dt = 1.0 / f64::from(TICK_RATE);
     move_paddle(&mut state.left_paddle, left, dt);
     move_paddle(&mut state.right_paddle, right, dt);
-    move_ball(state, dt);
+    if state.serve_ticks > 0 {
+        state.serve_ticks -= 1;
+        if state.serve_ticks == 0 {
+            serve(state);
+        }
+    } else {
+        move_ball(state, dt);
+    }
+}
+
+/// Set the ball in motion toward the side recorded in the state.
+fn serve(state: &mut GameState) {
+    let dir = if state.serve_right { 1.0 } else { -1.0 };
+    state.ball.vel = Vec2 {
+        x: dir * BALL_SPEED,
+        y: 0.0,
+    };
 }
 
 fn move_paddle(paddle: &mut Paddle, input: Input, dt: f64) {
@@ -156,8 +185,8 @@ fn check_score(state: &mut GameState) {
     }
 }
 
-/// Credit a point, end the match if it is won, otherwise reset and re-serve
-/// toward the player who conceded.
+/// Credit a point, end the match if it is won, otherwise reset the ball to
+/// centre and schedule a serve toward the player who conceded the point.
 fn award(state: &mut GameState, right_scored: bool) {
     if right_scored {
         state.score.right += 1;
@@ -173,11 +202,9 @@ fn award(state: &mut GameState, right_scored: bool) {
         x: COURT_WIDTH / 2.0,
         y: COURT_HEIGHT / 2.0,
     };
-    let dir = if right_scored { -1.0 } else { 1.0 };
-    state.ball.vel = Vec2 {
-        x: dir * BALL_SPEED,
-        y: 0.0,
-    };
+    state.ball.vel = Vec2 { x: 0.0, y: 0.0 };
+    state.serve_right = !right_scored;
+    state.serve_ticks = SERVE_DELAY_TICKS;
 }
 
 #[cfg(test)]
@@ -261,6 +288,72 @@ mod tests {
         assert_eq!(state.score.right, 1);
         assert_eq!(state.status, MatchStatus::Playing);
         assert_eq!(state.ball.pos.x, COURT_WIDTH / 2.0, "ball resets to centre");
+        assert_eq!(
+            state.serve_ticks, SERVE_DELAY_TICKS,
+            "a serve is scheduled after the point"
+        );
+    }
+
+    #[test]
+    fn a_point_holds_the_ball_then_serves_toward_the_conceder() {
+        let mut state = playing();
+        // Right scores: the ball has passed the left edge.
+        state.ball.pos = Vec2 { x: -0.1, y: 1.0 };
+        state.ball.vel = Vec2 {
+            x: -BALL_SPEED,
+            y: 0.0,
+        };
+        tick(&mut state, Input::neutral(), Input::neutral());
+        assert_eq!(
+            state.serve_ticks, SERVE_DELAY_TICKS,
+            "the serve is scheduled"
+        );
+        assert!(!state.serve_right, "the serve goes to the conceder");
+
+        // The ball waits at the centre while the countdown runs.
+        for _ in 0..SERVE_DELAY_TICKS - 1 {
+            tick(&mut state, Input::neutral(), Input::neutral());
+            assert_eq!(state.ball.vel, Vec2 { x: 0.0, y: 0.0 }, "the ball is held");
+            assert_eq!(state.ball.pos.x, COURT_WIDTH / 2.0, "the ball waits");
+        }
+        // The final tick of the countdown serves.
+        tick(&mut state, Input::neutral(), Input::neutral());
+        assert_eq!(state.serve_ticks, 0);
+        assert_eq!(state.ball.vel.x, -BALL_SPEED, "served toward the conceder");
+        assert_eq!(state.ball.vel.y, 0.0);
+    }
+
+    #[test]
+    fn paddles_keep_moving_during_the_serve_delay() {
+        let mut state = playing();
+        state.ball.pos = Vec2 { x: -0.1, y: 1.0 };
+        state.ball.vel = Vec2 {
+            x: -BALL_SPEED,
+            y: 0.0,
+        };
+        tick(&mut state, Input::neutral(), Input::neutral()); // the point
+        let before = state.left_paddle.y;
+        tick(
+            &mut state,
+            Input {
+                up: true,
+                down: false,
+            },
+            Input::neutral(),
+        );
+        assert!(
+            state.left_paddle.y > before,
+            "paddles move during the delay"
+        );
+        assert_eq!(state.ball.vel.y, 0.0, "the ball is still held");
+    }
+
+    #[test]
+    fn the_match_starts_without_a_delay() {
+        let mut state = GameState::new();
+        state.start(true);
+        assert_eq!(state.serve_ticks, 0, "play begins immediately");
+        assert!(state.ball.vel.x > 0.0);
     }
 
     #[test]
@@ -275,6 +368,10 @@ mod tests {
         tick(&mut state, Input::neutral(), Input::neutral());
         assert_eq!(state.score.right, WINNING_SCORE);
         assert_eq!(state.status, MatchStatus::Finished);
+        assert_eq!(
+            state.serve_ticks, 0,
+            "the match ends without a pending serve"
+        );
     }
 
     #[test]

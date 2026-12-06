@@ -57,6 +57,8 @@ fn state_json_matches_the_server_snapshot_shape() {
             "left_paddle",
             "right_paddle",
             "score",
+            "serve_right",
+            "serve_ticks",
             "status",
             "tick"
         ]
