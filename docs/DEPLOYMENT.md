@@ -19,6 +19,21 @@ docker compose up --build
 
 Open <http://localhost:8000>. Stop with `docker compose down`.
 
+## Verifying a running stack
+
+`make smoke` drives a full client lifecycle through the deployed topology:
+two players join, the match starts, input flows to both clients, keep-alive
+round-trips, and a third connection is refused. It needs a clean stack —
+connected clients occupy the paddle slots, so restart the server first if a
+previous client is still connected:
+
+```sh
+docker compose restart riposte-server
+make smoke    # or: WS_URL=ws://host:port/ws make smoke
+```
+
+CI runs the same script against a freshly built stack on every push.
+
 ## Kubernetes
 
 Build the images first (Compose does this for you, or build them directly):

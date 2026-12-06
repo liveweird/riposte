@@ -1,0 +1,141 @@
+// End-to-end smoke test against a running Riposte stack.
+//
+// Drives a full client lifecycle through the deployed topology
+// (nginx → authoritative server): two players join, the match starts toward
+// the second joiner, input reaches the sender's paddle and is seen by the
+// other client, keep-alive round-trips, and a third connection is refused.
+// Exits non-zero on the first failed check.
+//
+// Usage: node e2e/smoke.mjs [ws://host:port/ws]   (default: Compose stack)
+
+const URL = process.argv[2] || "ws://localhost:8000/ws";
+// The stack may still be starting when the test begins.
+const STARTUP_GRACE_MS = 20_000;
+const WATCHDOG_MS = 45_000;
+const MESSAGE_TIMEOUT_MS = 10_000;
+
+function check(condition, label) {
+  if (!condition) {
+    throw new Error(`FAIL: ${label}`);
+  }
+  console.log(`ok: ${label}`);
+}
+
+function connect(url) {
+  return new Promise((resolve, reject) => {
+    const socket = new WebSocket(url);
+    socket.onopen = () => resolve(socket);
+    socket.onerror = () => reject(new Error(`cannot connect to ${url}`));
+  });
+}
+
+async function connectWithRetry(url) {
+  const deadline = Date.now() + STARTUP_GRACE_MS;
+  for (;;) {
+    try {
+      return await connect(url);
+    } catch (error) {
+      if (Date.now() > deadline) {
+        throw error;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 1000));
+    }
+  }
+}
+
+// The next message matching `predicate`; non-matching messages (the snapshot
+// flood) are ignored. Rejects on timeout, socket error, or close.
+function nextMessage(socket, predicate, label) {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(
+      () => reject(new Error(`FAIL: timeout waiting for ${label}`)),
+      MESSAGE_TIMEOUT_MS,
+    );
+    const settle = (error) => {
+      clearTimeout(timer);
+      socket.removeEventListener("message", onMessage);
+      socket.removeEventListener("close", onClose);
+      reject(error);
+    };
+    const onMessage = (event) => {
+      const message = JSON.parse(event.data);
+      if (!predicate(message)) {
+        return;
+      }
+      clearTimeout(timer);
+      socket.removeEventListener("message", onMessage);
+      socket.removeEventListener("close", onClose);
+      resolve(message);
+    };
+    const onClose = () => settle(new Error(`FAIL: socket closed waiting for ${label}`));
+    socket.addEventListener("message", onMessage);
+    socket.addEventListener("close", onClose);
+  });
+}
+
+function send(socket, message) {
+  socket.send(JSON.stringify(message));
+}
+
+const isSnapshot = (message) => message.type === "snapshot";
+const isPlaying = (message) => isSnapshot(message) && message.state.status === "Playing";
+
+async function main() {
+  // Player 1 joins and is welcomed into slot 0.
+  const alice = await connectWithRetry(URL);
+  const welcome = await nextMessage(alice, (m) => m.type === "welcome", "welcome");
+  check(welcome.player_id === 0, "first player is welcomed as player 1 (slot 0)");
+
+  // Snapshots stream and keep-alive round-trips.
+  const snapshot = await nextMessage(alice, isSnapshot, "first snapshot");
+  check(
+    typeof snapshot.state.score.left === "number" &&
+      typeof snapshot.state.score.right === "number",
+    "snapshot carries the score shape",
+  );
+  send(alice, { type: "ping", t: 42 });
+  const pong = await nextMessage(alice, (m) => m.type === "pong", "pong");
+  check(pong.t === 42, "ping round-trips as pong");
+
+  // Player 2 joins: the match starts, served toward the second joiner.
+  const bob = await connectWithRetry(URL);
+  const bobWelcome = await nextMessage(bob, (m) => m.type === "welcome", "second welcome");
+  check(bobWelcome.player_id === 1, "second player is welcomed as player 2 (slot 1)");
+  const playing = await nextMessage(alice, isPlaying, "match start");
+  check(playing.state.ball.vel.x > 0, "serve goes toward the second joiner");
+
+  // Input from player 1 moves the left paddle; player 2 sees it too.
+  send(alice, { type: "input", up: true, down: false });
+  const paddleMoved = (m) => isSnapshot(m) && m.state.left_paddle.y > 9.5;
+  await nextMessage(alice, paddleMoved, "left paddle movement");
+  check(true, "player 1's input moves the left paddle");
+  await nextMessage(bob, paddleMoved, "paddle movement seen by player 2");
+  check(true, "player 2 receives the same snapshots");
+
+  // The server is full: a third connection must not be welcomed.
+  let thirdWelcomed = false;
+  const carol = await connect(URL).catch(() => null);
+  if (carol !== null) {
+    thirdWelcomed = await nextMessage(carol, (m) => m.type === "welcome", "welcome")
+      .then(() => true)
+      .catch(() => false);
+    carol.close();
+  }
+  check(!thirdWelcomed, "a third connection is refused without a welcome");
+
+  alice.close();
+  bob.close();
+  console.log("SMOKE OK");
+}
+
+const watchdog = setTimeout(() => {
+  console.error("FAIL: watchdog expired");
+  process.exit(1);
+}, WATCHDOG_MS);
+
+main()
+  .then(() => clearTimeout(watchdog))
+  .catch((error) => {
+    console.error(error.message);
+    process.exit(1);
+  });

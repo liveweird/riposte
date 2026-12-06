@@ -5,6 +5,10 @@ on:
     branches: [master]
   pull_request:
 
+permissions:
+  contents: read
+  actions: read
+
 env:
   CARGO_TERM_COLOR: always
 
@@ -51,4 +55,38 @@ jobs:
           npm ci
           npm run check
           npm run typecheck
+          npm test
           npm run build
+
+  e2e:
+    name: E2E — compose stack smoke
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - name: Build server image (cached)
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: Dockerfile
+          tags: riposte-server:latest
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - name: Build web image (cached)
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: web/Dockerfile
+          tags: riposte-web:latest
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - name: Start stack
+        run: docker compose up -d
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "26"
+      - name: Smoke test
+        run: node e2e/smoke.mjs ws://localhost:8000/ws
+      - name: Stack logs
+        if: failure()
+        run: docker compose logs

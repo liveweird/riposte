@@ -1,5 +1,8 @@
 .DEFAULT_GOAL := help
-.PHONY: help check fmt fmt-check lint test build wasm clean
+.PHONY: help check fmt fmt-check lint test build wasm smoke clean
+
+# Endpoint the smoke test drives; override for a non-default stack.
+WS_URL ?= ws://localhost:8000/ws
 
 help: ## Show available tasks.
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-10s\033[0m %s\n", $$1, $$2}'
@@ -26,6 +29,9 @@ wasm: ## Build the WASM facade and generate JS bindings for the web client.
 	cargo build -p riposte-wasm --target wasm32-unknown-unknown --release
 	wasm-bindgen target/wasm32-unknown-unknown/release/riposte_wasm.wasm --target web --out-dir web/src/wasm
 	@echo "bindings written to web/src/wasm (gitignored build artifact)"
+
+smoke: ## Run the end-to-end smoke test against a running stack.
+	node e2e/smoke.mjs $(WS_URL)
 
 clean: ## Remove build artifacts.
 	cargo clean
