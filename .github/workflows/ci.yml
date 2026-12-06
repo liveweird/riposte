@@ -17,7 +17,7 @@ jobs:
     name: Rust — fmt, clippy, test
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
@@ -29,11 +29,23 @@ jobs:
       - name: Test
         run: cargo test --all
 
-  web:
-    name: Web — bindings, Biome, TypeScript, build
+  audit:
+    name: Audit — dependency security
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Install cargo-audit
+        run: cargo install cargo-audit --locked
+      - name: Audit Rust dependencies
+        run: cargo audit
+
+  web:
+    name: Web — bindings, contract, Biome, TypeScript, build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: wasm32-unknown-unknown
@@ -44,15 +56,26 @@ jobs:
         run: cargo install wasm-bindgen-cli --version "$(awk '/^name = "wasm-bindgen"$/{found=1;next} found && /^version = /{print;exit}' Cargo.lock | sed -e 's/.*"\(.*\)".*/\1/')"
       - name: Generate WASM bindings
         run: make wasm
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: "26"
           cache: npm
           cache-dependency-path: web/package-lock.json
+      - name: Install web deps
+        working-directory: web
+        run: npm ci
+      # The TypeScript contract is generated from the Rust contract; a diff
+      # means someone changed the Rust side without regenerating (Tenet 1).
+      - name: Contract drift check
+        run: |
+          make contract
+          git diff --exit-code -- web/src/protocol.ts
+      - name: Audit web dependencies
+        working-directory: web
+        run: npm audit
       - name: Web gates
         working-directory: web
         run: |
-          npm ci
           npm run check
           npm run typecheck
           npm test
@@ -62,10 +85,10 @@ jobs:
     name: E2E — compose stack smoke
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: docker/setup-buildx-action@v3
+      - uses: actions/checkout@v7
+      - uses: docker/setup-buildx-action@v4
       - name: Build server image (cached)
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         with:
           context: .
           file: Dockerfile
@@ -73,7 +96,7 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
       - name: Build web image (cached)
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         with:
           context: .
           file: web/Dockerfile
@@ -82,7 +105,7 @@ jobs:
           cache-to: type=gha,mode=max
       - name: Start stack
         run: docker compose up -d
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: "26"
       - name: Smoke test
