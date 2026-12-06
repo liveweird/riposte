@@ -14,3 +14,6 @@ futures-util = "0.3"
 riposte-core = { workspace = true }
 riposte-protocol = { workspace = true }
 serde_json = { workspace = true }
+
+[dev-dependencies]
+tokio-tungstenite = "0.30"
