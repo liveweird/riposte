@@ -1,14 +1,21 @@
-// Rendering-relevant subset of `riposte-core::sim` constants.
+// Rendering constants for the client.
 //
-// TODO(contract): consider deriving these from the core instead of mirroring.
+// The simulation subset is generated from the core (Tenet 1): `make contract`
+// regenerates `sim-constants.ts`, and CI fails if regenerating it changes the
+// file. The rendering-only choices below stay hand-written — the sim treats
+// paddles as one-dimensional and the ball as a point, so their visual sizes
+// belong to the client.
 
-export const TICK_RATE = 60;
+import {
+  BALL_RADIUS,
+  COURT_HEIGHT,
+  COURT_WIDTH,
+  PADDLE_HEIGHT,
+  PADDLE_INSET,
+  TICK_RATE,
+} from "./sim-constants";
 
-export const COURT_WIDTH = 32;
-export const COURT_HEIGHT = 18;
-export const PADDLE_HEIGHT = 4;
-export const PADDLE_INSET = 1;
-export const BALL_RADIUS = 0.4;
+export { BALL_RADIUS, COURT_HEIGHT, COURT_WIDTH, PADDLE_HEIGHT, PADDLE_INSET, TICK_RATE };
 
 // Rendering-only choices (the sim treats paddles as one-dimensional):
 export const PADDLE_WIDTH = 0.5;

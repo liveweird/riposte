@@ -42,14 +42,11 @@ export type Difficulty = "easy" | "medium" | "hard";
 export type ClientMessage =
   | { type: "join"; name: string }
   | { type: "join_cpu"; difficulty: Difficulty }
-  | { type: "ready" }
   | { type: "input"; up: boolean; down: boolean }
   | { type: "ping"; t: number };
 
 export type ServerMessage =
   | { type: "welcome"; player_id: number; match_id: number }
   | { type: "snapshot"; state: GameState }
-  | { type: "score"; scorer: number; score: Score }
-  | { type: "match_end"; winner: number }
   | { type: "pong"; t: number }
   | { type: "error"; message: string };

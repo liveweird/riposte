@@ -4,7 +4,8 @@ import init, { Game } from "../wasm/riposte_wasm";
 import { FixedTimestep } from "./fixed-timestep";
 
 /**
- * An online match with client-side prediction (see ADR 0005).
+ * A server-driven match with client-side prediction — online and vs-CPU play
+ * (see ADR 0005).
  *
  * The server is authoritative: every snapshot re-anchors this match through
  * {@link reconcile}, so prediction can only ever run ahead by the time
@@ -13,12 +14,12 @@ import { FixedTimestep } from "./fixed-timestep";
  * neutral because their input never reaches this client, so predicting it
  * would be guessing.
  *
- * Created once per online session, then driven by the frame loop:
+ * Created once per server session, then driven by the frame loop:
  * {@link setPlayer} arms it when the welcome arrives, {@link setInput}
  * records intent, {@link reconcile} re-anchors on every snapshot, and
  * {@link advance} returns the state to render.
  */
-export class OnlineMatch {
+export class ServerMatch {
   #game: Game;
   #input: PaddleIntent = { up: false, down: false };
   #playerId: number | null = null;
@@ -29,9 +30,9 @@ export class OnlineMatch {
   }
 
   /** Load the WASM core and create a match awaiting its first snapshot. */
-  static async create(): Promise<OnlineMatch> {
+  static async create(): Promise<ServerMatch> {
     await init();
-    return new OnlineMatch(new Game());
+    return new ServerMatch(new Game());
   }
 
   /**

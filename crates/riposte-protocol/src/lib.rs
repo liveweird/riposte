@@ -4,7 +4,7 @@
 //! generated from them (see `docs/adr/0001`) so client and server cannot drift.
 
 use riposte_core::Difficulty;
-use riposte_core::state::{GameState, Score};
+use riposte_core::state::GameState;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -18,8 +18,6 @@ pub enum ClientMessage {
     /// server seats the CPU on the right paddle and starts at once; the
     /// request is refused unless the match is empty (ADR 0011).
     JoinCpu { difficulty: Difficulty },
-    /// Signal that this player is ready to start.
-    Ready,
     /// This tick's input for the sender's paddle.
     Input { up: bool, down: bool },
     /// Keep-alive probe; the server answers with [`ServerMessage::Pong`].
@@ -27,6 +25,9 @@ pub enum ClientMessage {
 }
 
 /// A message the server sends to a client.
+///
+/// The server sends exactly four kinds of message: everything else a client
+/// needs (score, match end) is derivable from the snapshots (ADR 0012).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ServerMessage {
@@ -34,10 +35,6 @@ pub enum ServerMessage {
     Welcome { player_id: u32, match_id: u32 },
     /// The authoritative state for the current tick.
     Snapshot { state: GameState },
-    /// A point was just scored.
-    Score { scorer: u32, score: Score },
-    /// The match is over.
-    MatchEnd { winner: u32 },
     /// Reply to [`ClientMessage::Ping`].
     Pong { t: u64 },
     /// Something went wrong; `message` is human-readable.

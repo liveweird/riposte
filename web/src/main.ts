@@ -1,6 +1,6 @@
 import { AudioEngine } from "./audio/engine";
 import { HotseatMatch } from "./game/hotseat";
-import { OnlineMatch } from "./game/online";
+import { ServerMatch } from "./game/server";
 import { HotseatKeyboard } from "./input/hotseat-keyboard";
 import { KeyboardInput } from "./input/keyboard";
 import { Connection } from "./net/connection";
@@ -65,7 +65,7 @@ let generation = 0;
 // --- server sessions: online play and vs-CPU, both over one WebSocket ---
 
 let connection: Connection | null = null;
-let online: OnlineMatch | null = null;
+let server: ServerMatch | null = null;
 let detachOnlineInput: (() => void) | null = null;
 
 /**
@@ -79,7 +79,7 @@ function startServer(kind: "online" | "cpu"): void {
   const keyboard = new KeyboardInput();
   detachOnlineInput = keyboard.attach((intent) => {
     conn.sendInput(intent.up, intent.down);
-    online?.setInput(intent);
+    server?.setInput(intent);
   });
   conn.connect({
     onWelcome: (playerId) => {
@@ -91,7 +91,7 @@ function startServer(kind: "online" | "cpu"): void {
     },
     onSnapshot: (state) => {
       latestState = state;
-      online?.reconcile(state);
+      server?.reconcile(state);
     },
     onError: (message) => hud.setStatus(message),
   });
@@ -107,14 +107,14 @@ function startServer(kind: "online" | "cpu"): void {
 async function armPrediction(playerId: number): Promise<void> {
   const mine = generation;
   try {
-    const match = await OnlineMatch.create();
+    const match = await ServerMatch.create();
     if (mine !== generation) {
       // The user switched modes while the WASM core was loading.
       match.dispose();
       return;
     }
     match.setPlayer(playerId);
-    online = match;
+    server = match;
   } catch (error) {
     hud.setStatus(`Prediction unavailable: ${String(error)}`);
   }
@@ -123,8 +123,8 @@ async function armPrediction(playerId: number): Promise<void> {
 function stopServer(): void {
   detachOnlineInput?.();
   detachOnlineInput = null;
-  online?.dispose();
-  online = null;
+  server?.dispose();
+  server = null;
   connection?.close();
   connection = null;
 }
@@ -232,11 +232,11 @@ function animate(now: number): void {
     hotseat.setInputs(hotseatKeyboard.left, hotseatKeyboard.right);
     latestState = hotseat.advance(now);
   }
-  if ((mode === "online" || mode === "cpu") && online !== null) {
+  if ((mode === "online" || mode === "cpu") && server !== null) {
     // Render the prediction; it re-anchors to every authoritative snapshot.
     // In a CPU match the predicted right paddle runs neutral — the policy's
     // input never reaches this client — and the snapshots correct it.
-    latestState = online.advance(now) ?? latestState;
+    latestState = server.advance(now) ?? latestState;
   }
   if (latestState !== null) {
     renderer.render(latestState);

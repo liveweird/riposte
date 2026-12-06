@@ -247,7 +247,7 @@ async fn handle_client_message(
                 return true;
             }
         }
-        Ok(ClientMessage::Join { .. }) | Ok(ClientMessage::Ready) => {}
+        Ok(ClientMessage::Join { .. }) => {}
         Ok(ClientMessage::JoinCpu { difficulty }) => {
             if !seat_cpu(shared, player, difficulty).await {
                 let _ = send(

@@ -30,10 +30,11 @@ wasm: ## Build the WASM facade and generate JS bindings for the web client.
 	wasm-bindgen target/wasm32-unknown-unknown/release/riposte_wasm.wasm --target web --out-dir web/src/wasm
 	@echo "bindings written to web/src/wasm (gitignored build artifact)"
 
-contract: ## Regenerate web/src/protocol.ts from the Rust contract (Tenet 1).
+contract: ## Regenerate the generated TypeScript from the Rust contract (Tenet 1).
 	cargo run -p riposte-protocol --example gen_contract
+	cargo run -p riposte-core --example gen_constants
 	@[ -d web/node_modules ] || { echo "web/node_modules missing — run 'npm ci' in web/ first"; exit 1; }
-	cd web && npx biome check --write src/protocol.ts
+	cd web && npx biome check --write src/protocol.ts src/sim-constants.ts
 	@echo "contract is generated — CI fails if regenerating it changes the file"
 
 smoke: ## Run the end-to-end smoke test against a running stack.

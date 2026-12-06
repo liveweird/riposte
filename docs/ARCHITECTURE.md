@@ -110,9 +110,12 @@ policy itself is [ADR 0008](./adr/0008-cpu-opponent.md)):
    difficulty change restarts the match so it takes effect at once.
 
 > **Contract generation.** The web client's TypeScript types
-> (`web/src/protocol.ts`) are generated from the Rust contract via `ts-rs`
-> (`make contract`) and committed; CI fails if regenerating them changes the
-> file ([ADR 0007](./adr/0007-generated-contract.md)).
+> (`web/src/protocol.ts`) and the simulation constants
+> (`web/src/sim-constants.ts`) are generated from the Rust side via `ts-rs`
+> and a small generator (`make contract`) and committed; CI fails if
+> regenerating them changes the files
+> ([ADR 0007](./adr/0007-generated-contract.md),
+> [ADR 0012](./adr/0012-post-milestone-cleanup.md)).
 
 ## Determinism note
 

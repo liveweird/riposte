@@ -41,7 +41,7 @@ vi.mock("../wasm/riposte_wasm", () => ({
 }));
 
 import type { GameState } from "../protocol";
-import { OnlineMatch } from "./online";
+import { ServerMatch } from "./server";
 
 const snapshot = (): GameState => ({
   tick: 7,
@@ -54,7 +54,7 @@ const snapshot = (): GameState => ({
   serve_right: true,
 });
 
-describe("OnlineMatch", () => {
+describe("ServerMatch", () => {
   beforeEach(() => {
     calls.ticked.length = 0;
     calls.reconciled.length = 0;
@@ -62,13 +62,13 @@ describe("OnlineMatch", () => {
   });
 
   it("predicts nothing until the welcome identifies the player", async () => {
-    const match = await OnlineMatch.create();
+    const match = await ServerMatch.create();
     expect(match.advance(performance.now() + 40)).toBeNull();
     expect(calls.ticked).toHaveLength(0);
   });
 
   it("steps the prediction with the player's own input, opponent neutral", async () => {
-    const match = await OnlineMatch.create();
+    const match = await ServerMatch.create();
     match.setPlayer(0);
     match.setInput({ up: true, down: false });
     match.advance(performance.now() + 40); // ~2 ticks at 60Hz
@@ -79,7 +79,7 @@ describe("OnlineMatch", () => {
   });
 
   it("maps player 2 to the right paddle", async () => {
-    const match = await OnlineMatch.create();
+    const match = await ServerMatch.create();
     match.setPlayer(1);
     match.setInput({ up: false, down: true });
     match.advance(performance.now() + 40);
@@ -89,7 +89,7 @@ describe("OnlineMatch", () => {
   });
 
   it("re-anchors to every authoritative snapshot", async () => {
-    const match = await OnlineMatch.create();
+    const match = await ServerMatch.create();
     match.setPlayer(0);
     const state = snapshot();
     match.reconcile(state);
@@ -97,7 +97,7 @@ describe("OnlineMatch", () => {
   });
 
   it("returns the predicted state for rendering", async () => {
-    const match = await OnlineMatch.create();
+    const match = await ServerMatch.create();
     match.setPlayer(0);
     const state = match.advance(performance.now() + 40);
     expect(state).not.toBeNull();
@@ -105,7 +105,7 @@ describe("OnlineMatch", () => {
   });
 
   it("frees the WASM match on dispose", async () => {
-    const match = await OnlineMatch.create();
+    const match = await ServerMatch.create();
     match.setPlayer(0);
     match.dispose();
     expect(calls.freed).toBe(1);

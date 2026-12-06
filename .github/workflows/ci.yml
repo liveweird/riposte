@@ -69,7 +69,7 @@ jobs:
       - name: Contract drift check
         run: |
           make contract
-          git diff --exit-code -- web/src/protocol.ts
+          git diff --exit-code -- web/src/protocol.ts web/src/sim-constants.ts
       - name: Audit web dependencies
         working-directory: web
         run: npm audit

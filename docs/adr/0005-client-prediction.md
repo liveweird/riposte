@@ -19,7 +19,7 @@ textbook prediction strategies, which all need both players' inputs.
 
 ## Decision
 
-- **The client predicts with its own input only.** `OnlineMatch` keeps a local
+- **The client predicts with its own input only.** `ServerMatch` keeps a local
   `Game` (the WASM core), re-anchored to every authoritative snapshot via
   `Game::reconcile`, and steps it at `sim::TICK_RATE` between snapshots with
   this player's intent. The opponent's paddle is held neutral — predicting it

@@ -63,10 +63,13 @@ numbered ADRs are the decision log; this file is the current rulebook.
 ### TypeScript
 - `strict: true`; no `any` (use `unknown` + narrowing).
 - Biome for lint **and** format (one tool, one config).
-- The wire contract (`web/src/protocol.ts`) is generated from Rust via
-  `make contract` — never hand-edited; CI fails if regenerating it changes
-  the file ([ADR 0007](./adr/0007-generated-contract.md)).
-- Modules grouped by feature: `render/`, `input/`, `net/`, `ai/`.
+- The wire contract (`web/src/protocol.ts`) and the simulation constants
+  (`web/src/sim-constants.ts`) are generated from Rust via `make contract` —
+  never hand-edited; CI fails if regenerating them changes the files
+  ([ADR 0007](./adr/0007-generated-contract.md),
+  [ADR 0012](./adr/0012-post-milestone-cleanup.md)).
+- Modules grouped by feature: `audio/`, `game/`, `input/`, `net/`, `render/`,
+  `ui/`.
 
 ### General
 - Small, focused modules; composition over inheritance.
@@ -74,6 +77,9 @@ numbered ADRs are the decision log; this file is the current rulebook.
   (`e2e`, `ws`, `cpu`).
 - Every significant decision gets a numbered ADR. If a decision could reasonably
   go several ways, it gets an ADR.
+- Releases are tagged `vX.Y.Z` at milestone boundaries; the Cargo workspace
+  and web package versions bump in lockstep
+  ([ADR 0012](./adr/0012-post-milestone-cleanup.md)).
 
 ---
 
@@ -93,3 +99,4 @@ Current ADRs:
 - **0009** — Richer GFX: a slight-tilt 3D scene with renderer-side juice.
 - **0010** — Sound: a synthesised soundscape on the inferred events.
 - **0011** — Online vs CPU: the server seats the policy; the local facade steps aside.
+- **0012** — Post-milestone cleanup: dead variants removed, constants generated, naming realigned.
