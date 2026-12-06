@@ -93,6 +93,19 @@ Two humans share one machine; no server is involved ([ADR 0004](./adr/0004-hotse
 4. A finished match is restarted by creating a fresh `Game` (the Rematch
    button); switching modes tears the other session down completely.
 
+## Data flow (vs-CPU match)
+
+A human against the browser ([ADR 0008](./adr/0008-cpu-opponent.md)):
+
+1. The client loads `riposte-wasm` and creates a `CpuGame` at the chosen
+   difficulty — the same core the server runs, compiled to WebAssembly.
+2. The human drives the left paddle from the keyboard; the `riposte-core` CPU
+   policy drives the right paddle inside the same tick. The first serve goes
+   to the human.
+3. Everything else is the hotseat loop: fixed timestep, one renderer, and a
+   finished match restarts in the same mode (Rematch); a difficulty change
+   restarts the match so it takes effect at once.
+
 > **Contract generation.** The web client's TypeScript types
 > (`web/src/protocol.ts`) are generated from the Rust contract via `ts-rs`
 > (`make contract`) and committed; CI fails if regenerating them changes the
@@ -114,8 +127,11 @@ the core to fixed-point integers — the public contract and API stay the same.
 - **2 — local hotseat & HUD:** done — the `riposte-wasm` facade; two humans on
   one keyboard with the core simulated in-browser; on-screen score and player
   indicator.
-- **3 — feel & polish (this):** client-side prediction with snapshot
+- **3 — feel & polish:** done — client-side prediction with snapshot
   re-anchoring ([ADR 0005](./adr/0005-client-prediction.md)); a serve delay
   after each point and a documented rally-pacing curve
   ([ADR 0006](./adr/0006-serve-rules.md)).
-- **4 — CPU opponent & richer GFX (incl. 3D).**
+- **4a — CPU opponent:** done — a local vs-CPU mode driven by a deterministic
+  policy in the sim core, with Easy/Medium/Hard tiers
+  ([ADR 0008](./adr/0008-cpu-opponent.md)).
+- **4b — richer GFX (incl. 3D).**

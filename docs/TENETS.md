@@ -89,3 +89,4 @@ Current ADRs:
 - **0005** — Client prediction: predict with own input, re-anchor on every snapshot.
 - **0006** — Serve rules: a short hold after each point; rally pacing documented.
 - **0007** — The contract is generated from Rust and committed; CI fails on drift.
+- **0008** — CPU opponent: a local policy in the sim core, with difficulty tiers.

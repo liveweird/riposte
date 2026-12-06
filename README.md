@@ -1,15 +1,16 @@
 # Riposte
 
 A two-player **Pong** clone that runs in the browser — online against a
-server-authoritative Rust backend, or local hotseat with the same simulation
-core compiled to WebAssembly and run in the browser.
+server-authoritative Rust backend, or local hotseat / vs-CPU with the same
+simulation core compiled to WebAssembly and run in the browser.
 
-> **Status:** Milestone 3 — playable. Online play (two browsers) and local
-> hotseat (two players, one keyboard) both work; online clients predict ahead
-> locally and re-anchor to the authoritative server.
+> **Status:** Milestone 4a — playable. Online play (two browsers), local
+> hotseat (two players, one keyboard), and a local CPU opponent
+> (Easy/Medium/Hard) all work; online clients predict ahead locally and
+> re-anchor to the authoritative server.
 
-Two paddles, one ball, first to 11. It starts 2D and grows toward 3D; two human
-players now, a CPU opponent and richer GFX later.
+Two paddles, one ball, first to 11. Play online, hotseat, or against the CPU;
+richer GFX (incl. 3D) is the next frontier.
 
 ## Stack
 
