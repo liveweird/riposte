@@ -1,7 +1,7 @@
 import type { GameState, Score } from "../protocol";
 
 /** Which session is driving the game: the server (online) or the browser. */
-export type Mode = "online" | "hotseat";
+export type Mode = "online" | "hotseat" | "cpu";
 
 /**
  * The on-screen HUD: score, player indicator, and match status line.
@@ -35,8 +35,10 @@ export class Hud {
       // The server identifies players by paddle slot (0-based).
       this.#indicator.textContent =
         playerId === null ? "Connecting…" : `You are player ${playerId + 1}`;
-    } else {
+    } else if (mode === "hotseat") {
       this.#indicator.textContent = "Hotseat — P1: W/S · P2: ↑/↓";
+    } else {
+      this.#indicator.textContent = "vs CPU — W/S or ↑/↓";
     }
   }
 

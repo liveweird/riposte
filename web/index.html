@@ -59,7 +59,8 @@
         gap: 0.25rem;
         line-height: 1;
       }
-      #controls button {
+      #controls button,
+      #controls select {
         font-family: system-ui, sans-serif;
         font-size: 0.75rem;
         padding: 0.3rem 0.6rem;
@@ -87,6 +88,12 @@
       <div id="controls">
         <button id="mode-online" type="button">Online</button>
         <button id="mode-hotseat" type="button">Hotseat</button>
+        <button id="mode-cpu" type="button">CPU</button>
+        <select id="cpu-difficulty" hidden>
+          <option value="easy">Easy</option>
+          <option value="medium" selected>Medium</option>
+          <option value="hard">Hard</option>
+        </select>
         <button id="rematch" type="button" hidden>Rematch</button>
       </div>
     </div>

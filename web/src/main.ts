@@ -1,3 +1,4 @@
+import { type CpuDifficulty, CpuMatch } from "./game/cpu";
 import { HotseatMatch } from "./game/hotseat";
 import { OnlineMatch } from "./game/online";
 import { HotseatKeyboard } from "./input/hotseat-keyboard";
@@ -14,14 +15,18 @@ if (!canvas) {
 
 const onlineButton = document.querySelector<HTMLButtonElement>("#mode-online");
 const hotseatButton = document.querySelector<HTMLButtonElement>("#mode-hotseat");
+const cpuButton = document.querySelector<HTMLButtonElement>("#mode-cpu");
+const difficultySelect = document.querySelector<HTMLSelectElement>("#cpu-difficulty");
 const rematchButton = document.querySelector<HTMLButtonElement>("#rematch");
-if (!onlineButton || !hotseatButton || !rematchButton) {
+if (!onlineButton || !hotseatButton || !cpuButton || !difficultySelect || !rematchButton) {
   throw new Error("mode controls not found");
 }
 // Grouped after the guard so every use site is non-null without assertions.
 const controls = {
   online: onlineButton,
   hotseat: hotseatButton,
+  cpu: cpuButton,
+  difficulty: difficultySelect,
   rematch: rematchButton,
 };
 
@@ -127,6 +132,46 @@ async function startHotseat(mine: number): Promise<void> {
   }
 }
 
+// --- cpu session: a human against the browser-side CPU policy ---
+
+let cpu: CpuMatch | null = null;
+let detachCpuInput: (() => void) | null = null;
+
+function stopCpu(): void {
+  detachCpuInput?.();
+  detachCpuInput = null;
+  cpu?.dispose();
+  cpu = null;
+}
+
+async function startCpu(mine: number): Promise<void> {
+  const difficulty = readDifficulty();
+  try {
+    const match = await CpuMatch.create(difficulty);
+    if (mine !== generation) {
+      // The user switched modes while the WASM core was loading.
+      match.dispose();
+      return;
+    }
+    const keyboard = new KeyboardInput();
+    detachCpuInput = keyboard.attach((intent) => match.setHuman(intent));
+    cpu = match;
+    match.start();
+    hud.setMode("cpu", null);
+  } catch (error) {
+    // The bindings are a build artifact: they only exist after `make wasm`
+    // (or a Docker image build).
+    hud.setMode("cpu", null);
+    hud.setStatus(`CPU play failed to load: ${String(error)}`);
+  }
+}
+
+/** The difficulty chosen in the UI; the select only offers these three. */
+function readDifficulty(): CpuDifficulty {
+  const value = controls.difficulty.value;
+  return value === "easy" || value === "medium" || value === "hard" ? value : "medium";
+}
+
 // --- mode switching ---
 
 async function setMode(next: Mode): Promise<void> {
@@ -134,26 +179,38 @@ async function setMode(next: Mode): Promise<void> {
   const mine = generation;
   stopOnline();
   stopHotseat();
+  stopCpu();
   latestState = null;
   mode = next;
   hud.setStatus(null);
   updateModeButtons();
   if (next === "online") {
     startOnline();
-  } else {
+  } else if (next === "hotseat") {
     await startHotseat(mine);
+  } else {
+    await startCpu(mine);
   }
 }
 
 function updateModeButtons(): void {
   controls.online.classList.toggle("active", mode === "online");
   controls.hotseat.classList.toggle("active", mode === "hotseat");
+  controls.cpu.classList.toggle("active", mode === "cpu");
+  controls.difficulty.hidden = mode !== "cpu";
 }
 
 controls.online.addEventListener("click", () => void setMode("online"));
 controls.hotseat.addEventListener("click", () => void setMode("hotseat"));
-// A finished hotseat match restarts by creating a fresh WASM match.
-controls.rematch.addEventListener("click", () => void setMode("hotseat"));
+controls.cpu.addEventListener("click", () => void setMode("cpu"));
+// A finished local match restarts in the same mode; a difficulty change
+// restarts the CPU match so it takes effect at once.
+controls.rematch.addEventListener("click", () => void setMode(mode));
+controls.difficulty.addEventListener("change", () => {
+  if (mode === "cpu") {
+    void setMode("cpu");
+  }
+});
 
 // --- frame loop ---
 
@@ -163,6 +220,9 @@ function animate(now: number): void {
     hotseat.setInputs(hotseatKeyboard.left, hotseatKeyboard.right);
     latestState = hotseat.advance(now);
   }
+  if (mode === "cpu" && cpu !== null) {
+    latestState = cpu.advance(now);
+  }
   if (mode === "online" && online !== null) {
     // Render the prediction; it re-anchors to every authoritative snapshot.
     latestState = online.advance(now) ?? latestState;
@@ -171,7 +231,10 @@ function animate(now: number): void {
     renderer.render(latestState);
     hud.update(latestState, mode);
   }
-  controls.rematch.hidden = !(mode === "hotseat" && latestState?.status === "Finished");
+  controls.rematch.hidden = !(
+    (mode === "hotseat" || mode === "cpu") &&
+    latestState?.status === "Finished"
+  );
 }
 
 void setMode("online");
