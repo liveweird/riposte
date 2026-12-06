@@ -231,6 +231,7 @@ pub fn tick(state: &mut GameState, left: Input, right: Input) {
         collect_ball_power_ups(state);
     }
     collect_paddle_power_ups(state);
+    waste_docked_power_ups(state);
     step_toxic(state);
 }
 
@@ -440,6 +441,18 @@ fn drift_to_nearest_plane(pos: &mut Vec2) {
     } else if pos.x > target {
         pos.x = (pos.x - step).max(target);
     }
+}
+
+/// A paddle power-up that has drifted to a paddle's plane is either caught by
+/// the paddle standing there — which ran just before this — or wasted. This
+/// clears the wasted ones, so a drop never lingers on the boundary: reaching
+/// the plane uncaught is a missed opportunity, and the court moves on.
+fn waste_docked_power_ups(state: &mut GameState) {
+    state.power_ups.retain(|power_up| {
+        power_up.kind.sprung_by_ball()
+            || (!near_plane(power_up.pos.x, PADDLE_INSET)
+                && !near_plane(power_up.pos.x, COURT_WIDTH - PADDLE_INSET))
+    });
 }
 
 /// Place a new power-up on the court: a random kind at a random middle-band
@@ -970,6 +983,64 @@ mod tests {
         tick(&mut state, Input::neutral(), Input::neutral());
         let after = state.power_ups[0].pos.x;
         assert!(after < before, "left of centre, it drifts left");
+    }
+
+    #[test]
+    fn an_uncaught_drop_is_wasted_when_it_reaches_the_boundary() {
+        let mut state = playing();
+        // Right of centre, three units short of the right plane: one second of
+        // drift at the drift speed, then it docks.
+        state.power_ups.push(PowerUp {
+            kind: PowerUpKind::PaddleLonger,
+            pos: Vec2 {
+                x: COURT_WIDTH - PADDLE_INSET - 3.0,
+                y: COURT_HEIGHT / 2.0,
+            },
+            ticks: POWERUP_LIFETIME_TICKS,
+        });
+        // The right paddle sits far from the drop's height, so it cannot catch
+        // it: the drop reaches the boundary as a wasted opportunity.
+        state.right_paddle.y = 2.0;
+        for _ in 0..TICK_RATE + 2 {
+            tick(&mut state, Input::neutral(), Input::neutral());
+        }
+        assert!(
+            state.power_ups.is_empty(),
+            "the uncaught drop is wasted at the boundary"
+        );
+        assert!(
+            state.right_paddle.effects.is_empty(),
+            "no effect landed on a paddle that never touched it"
+        );
+    }
+
+    #[test]
+    fn a_paddle_catches_the_drop_as_it_reaches_the_boundary() {
+        let mut state = playing();
+        state.power_ups.push(PowerUp {
+            kind: PowerUpKind::PaddleLonger,
+            pos: Vec2 {
+                x: COURT_WIDTH - PADDLE_INSET - 3.0,
+                y: COURT_HEIGHT / 2.0,
+            },
+            ticks: POWERUP_LIFETIME_TICKS,
+        });
+        // The right paddle waits at the drop's height: when the drop docks, it
+        // is caught rather than wasted.
+        state.right_paddle.y = COURT_HEIGHT / 2.0;
+        for _ in 0..TICK_RATE + 2 {
+            tick(&mut state, Input::neutral(), Input::neutral());
+        }
+        assert!(
+            state.power_ups.is_empty(),
+            "the drop was caught, not wasted"
+        );
+        assert_eq!(state.right_paddle.effects.len(), 1, "the effect landed");
+        assert_eq!(
+            state.right_paddle.effects[0].kind,
+            PowerUpKind::PaddleLonger,
+            "the caught drop's effect is the one it carried"
+        );
     }
 
     #[test]
