@@ -57,13 +57,19 @@ export class Hud {
     if (state === null) {
       return;
     }
-    if (
-      this.#lastScore === null ||
-      this.#lastScore.left !== state.score.left ||
-      this.#lastScore.right !== state.score.right
-    ) {
+    const changed =
+      this.#lastScore !== null &&
+      (this.#lastScore.left !== state.score.left || this.#lastScore.right !== state.score.right);
+    if (changed || this.#lastScore === null) {
       this.#score.textContent = `${state.score.left} — ${state.score.right}`;
       this.#lastScore = { left: state.score.left, right: state.score.right };
+      if (changed) {
+        // The score pops when it changes (ADR 0009).
+        this.#score.animate(
+          [{ transform: "scale(1)" }, { transform: "scale(1.35)" }, { transform: "scale(1)" }],
+          { duration: 300, easing: "ease-out" },
+        );
+      }
     }
     if (state.status === "Finished") {
       const winner = state.score.left > state.score.right ? 1 : 2;

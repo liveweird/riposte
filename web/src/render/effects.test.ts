@@ -1,0 +1,68 @@
+import { describe, expect, it } from "vitest";
+import { Effects, PARTICLE_MAX, TRAIL_MAX } from "./effects";
+import type { GameEvent } from "./events";
+
+const hit: GameEvent = { kind: "paddle-hit", side: "left", at: { x: 1.4, y: 9 } };
+const bounce: GameEvent = { kind: "wall-bounce", at: { x: 16, y: 0.4 } };
+const point: GameEvent = { kind: "score", scorer: "right", at: { x: 0, y: 9 } };
+
+describe("Effects", () => {
+  it("ages trail samples out", () => {
+    const effects = new Effects();
+    effects.trackBall(16, 9);
+    expect(effects.trail).toHaveLength(1);
+    effects.update(0.4); // longer than the trail's life
+    expect(effects.trail).toHaveLength(0);
+  });
+
+  it("caps the trail", () => {
+    const effects = new Effects();
+    for (let i = 0; i < TRAIL_MAX + 6; i += 1) {
+      effects.trackBall(i, 9);
+    }
+    expect(effects.trail).toHaveLength(TRAIL_MAX);
+  });
+
+  it("bursts particles and shakes on a paddle hit", () => {
+    const effects = new Effects();
+    effects.fire(hit);
+    expect(effects.particles.length).toBeGreaterThan(0);
+    expect(effects.shake).toBeGreaterThan(0);
+  });
+
+  it("spawns every particle at the event", () => {
+    const effects = new Effects();
+    effects.fire(bounce);
+    for (const particle of effects.particles) {
+      expect(particle.x).toBe(bounce.at.x);
+      expect(particle.y).toBe(bounce.at.y);
+    }
+  });
+
+  it("moves and retires particles", () => {
+    const effects = new Effects();
+    effects.fire(hit);
+    const before = effects.particles.map((p) => `${p.x},${p.y}`);
+    effects.update(0.1);
+    const moved = effects.particles.some((p, i) => `${p.x},${p.y}` !== before[i]);
+    expect(moved).toBe(true);
+    effects.update(10); // every life is far shorter
+    expect(effects.particles).toHaveLength(0);
+  });
+
+  it("caps the particle pool", () => {
+    const effects = new Effects();
+    for (let i = 0; i < 20; i += 1) {
+      effects.fire(point);
+    }
+    expect(effects.particles.length).toBeLessThanOrEqual(PARTICLE_MAX);
+  });
+
+  it("decays the shake to stillness", () => {
+    const effects = new Effects();
+    effects.fire(point);
+    expect(effects.shake).toBe(1);
+    effects.update(1);
+    expect(effects.shake).toBe(0);
+  });
+});
