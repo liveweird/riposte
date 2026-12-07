@@ -63,21 +63,25 @@ wasm-bindgen (see [ADR 0004](./adr/0004-hotseat-via-webassembly.md)).
 
 ## Data flow (online match)
 
-1. Client opens `/ws`; the server claims one of two paddle slots and replies
-   `Welcome` with the assigned `player_id`. A connection beyond the two slots
-   is closed immediately.
-2. The match begins once **both** slots are occupied, serving toward the player
-   who joined second; until then the state stays `Waiting`.
-3. The server's tick loop advances `riposte-core` at `sim::TICK_RATE` and
-   broadcasts a `Snapshot` every tick; clients re-anchor their prediction to it
-   and render.
+1. Client opens `/ws` and names its room: `create_room` (hosting, with its
+   rules) or `join_room` (with the host's code). The server seats it and
+   replies `Seated` — the room's code, the assigned `player_id`, and the
+   rules; an unknown code or a full room is refused with `Error`
+   ([ADR 0015](./adr/0015-room-codes.md)).
+2. The lobby pushes `Lobby` on every change — who is in and who is ready. The
+   match begins once both paddles are taken, both are ready, and the court is
+   waiting, serving toward the player who completed the pair; until then the
+   state stays `Waiting`.
+3. The server's tick loop advances every room's `riposte-core` at
+   `sim::TICK_RATE` and broadcasts a `Snapshot` every tick; clients re-anchor
+   their prediction to it and render.
 4. Clients send `Input`; the server applies it to that paddle on the next tick.
    Meanwhile the client predicts ahead locally with the same core and its own
    input only — every snapshot re-anchors it, so the server always wins
    ([ADR 0005](./adr/0005-client-prediction.md)).
-5. When a client disconnects its slot is freed — so a refreshed player can
-   rejoin — and the match resets, since a rally cannot continue with an empty
-   paddle.
+5. When a client disconnects its seat is freed — so a refreshed player can
+   rejoin with the same code — and the match resets, since a rally cannot
+   continue with an empty paddle; the room goes when the last paddle empties.
 6. After a point the ball waits at centre for `sim::SERVE_DELAY_TICKS` before
    serving toward the player who conceded
    ([ADR 0006](./adr/0006-serve-rules.md)).
@@ -100,14 +104,15 @@ Two humans share one machine; no server is involved ([ADR 0004](./adr/0004-hotse
 A human against the server ([ADR 0011](./adr/0011-online-vs-cpu.md); the CPU
 policy itself is [ADR 0008](./adr/0008-cpu-opponent.md)):
 
-1. The client connects and, once welcomed, sends `join_cpu` with the chosen
-   difficulty; the server seats the `riposte-core` policy on the right paddle
-   and starts at once, serving toward the human.
+1. The client connects and sends `join_cpu` with the chosen difficulty and
+   rules; the server seats the `riposte-core` policy in a room of its own on
+   the right paddle and starts at once, serving toward the human.
 2. The human drives the left paddle with the same keyboard intent as online
    play; prediction and re-anchoring work exactly as in an online match — the
    predicted right paddle runs neutral, and the snapshots correct it.
-3. A finished match restarts through Rematch (reconnect and re-ask); a
-   difficulty change restarts the match so it takes effect at once.
+3. A finished match restarts through Rematch (the room restarts at once — the
+   policy needs no consent); a difficulty change restarts the match so it takes
+   effect at once.
 
 > **Contract generation.** The web client's TypeScript types
 > (`web/src/protocol.ts`) and the simulation constants
@@ -161,3 +166,7 @@ the core to fixed-point integers — the public contract and API stay the same.
   power-up cap; the config rides the state, the server sanitises what clients
   send, and settings persist between visits
   ([ADR 0014](./adr/0014-game-configuration.md)).
+- **8 — room codes:** done — online play becomes invitational: the server
+  hosts rooms, a host generates a shareable code, a guest joins with it, both
+  mark ready and the match starts; a room outlives a departing paddle
+  ([ADR 0015](./adr/0015-room-codes.md)).

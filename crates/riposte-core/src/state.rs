@@ -92,7 +92,7 @@ pub struct PowerUp {
 /// with. The config travels with the state: the same rules tick the
 /// authoritative server, the WASM core, and every client's prediction, and a
 /// snapshot missing the config parses as the defaults.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, TS)]
 pub struct MatchConfig {
     /// Points required to win the match.
     pub winning_score: u32,

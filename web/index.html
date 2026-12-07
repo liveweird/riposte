@@ -133,6 +133,67 @@
         color: #111;
         border-color: #eaeaea;
       }
+      #online {
+        position: absolute;
+        top: 50%;
+        left: 50%;
+        transform: translate(-50%, -50%);
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 0.75rem;
+        padding: 1.25rem 1.5rem;
+        background: #111111ee;
+        border: 1px solid #333;
+        border-radius: 8px;
+        font-family: system-ui, sans-serif;
+        font-size: 0.85rem;
+        color: #eaeaea;
+        line-height: 1.4;
+        text-align: center;
+      }
+      #online-ask {
+        display: flex;
+        align-items: center;
+        gap: 0.5rem;
+      }
+      #online button {
+        font-family: system-ui, sans-serif;
+        font-size: 0.8rem;
+        padding: 0.35rem 0.7rem;
+        color: #eaeaea;
+        background: #1a1a1a;
+        border: 1px solid #333;
+        border-radius: 4px;
+        cursor: pointer;
+      }
+      #online button.ready {
+        background: #eaeaea;
+        color: #111;
+        border-color: #eaeaea;
+      }
+      #online input[type="text"] {
+        font-family: system-ui, sans-serif;
+        font-size: 0.9rem;
+        letter-spacing: 0.25rem;
+        text-transform: uppercase;
+        width: 6.5rem;
+        color: #eaeaea;
+        background: #1a1a1a;
+        border: 1px solid #333;
+        border-radius: 4px;
+        padding: 0.3rem 0.5rem;
+      }
+      #online .or {
+        opacity: 0.6;
+      }
+      #lobby-code strong {
+        font-size: 1.3rem;
+        letter-spacing: 0.35rem;
+      }
+      #lobby-players {
+        opacity: 0.8;
+      }
     </style>
   </head>
   <body>
@@ -185,6 +246,19 @@
           Power-ups on court
           <input id="set-max-power-ups" type="number" min="1" max="8" step="1" value="2" />
         </label>
+      </div>
+      <div id="online" hidden>
+        <div id="online-ask">
+          <button id="create-room" type="button">Create room</button>
+          <span class="or">or</span>
+          <input id="room-code" type="text" maxlength="4" placeholder="CODE" autocomplete="off" spellcheck="false" />
+          <button id="join-room" type="button">Join</button>
+        </div>
+        <div id="online-lobby" hidden>
+          <div id="lobby-code">Room <strong></strong></div>
+          <div id="lobby-players"></div>
+          <button id="lobby-ready" type="button" aria-pressed="false">Ready up</button>
+        </div>
       </div>
       <div id="hud-version"></div>
     </div>

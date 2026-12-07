@@ -6,15 +6,9 @@ import { KeyboardInput } from "./input/keyboard";
 import { Connection } from "./net/connection";
 import type { Difficulty, GameState, MatchConfig } from "./protocol";
 import { Renderer } from "./render/renderer";
-import {
-  DEFAULT_SETTINGS,
-  type Frequency,
-  loadSettings,
-  type Settings,
-  saveSettings,
-  toConfig,
-} from "./settings";
+import { type Frequency, loadSettings, type Settings, saveSettings, toConfig } from "./settings";
 import { Hud, type Mode } from "./ui/hud";
+import { Lobby } from "./ui/lobby";
 
 const canvas = document.querySelector<HTMLCanvasElement>("#game");
 if (!canvas) {
@@ -148,12 +142,26 @@ controls.settings.addEventListener("click", () => {
 let connection: Connection | null = null;
 let server: ServerMatch | null = null;
 let detachOnlineInput: (() => void) | null = null;
+// The seated room, for the rematch ask: an online room carries a code both
+// players share (ADR 0015).
+let roomCode: string | null = null;
+let roomPlayer: number | null = null;
+
+/**
+ * The online lobby panel (ADR 0015): create a room, or join one with its
+ * code; then mark ready and play.
+ */
+const lobby = new Lobby({
+  create: () => connection?.sendCreateRoom(toConfig(settings)),
+  join: (code) => connection?.sendJoinRoom(code),
+  ready: (ready) => connection?.sendReady(ready),
+});
 
 /**
  * Start a server-driven session: online play, or a match against the CPU
- * (ADR 0011). The CPU ask rides the welcome — once the server tells us which
- * paddle we hold, we ask it to seat the policy with the rules we chose (ADR
- * 0014) — and prediction arms the same way in both modes.
+ * (ADR 0011). Online play names a room first — create one, or join one with
+ * its code (ADR 0015) — and the CPU ask rides the open: the server seats the
+ * policy in a room of its own and starts at once.
  */
 function startServer(kind: "online" | "cpu"): void {
   const conn = new Connection();
@@ -163,35 +171,48 @@ function startServer(kind: "online" | "cpu"): void {
     server?.setInput(intent);
   });
   conn.connect({
-    onWelcome: (playerId) => {
-      hud.setMode(kind, playerId);
+    onOpen: () => {
       if (kind === "cpu") {
         conn.sendJoinCpu(readDifficulty(), toConfig(settings));
       }
-      // Online matches play the default rules until rooms carry settings;
-      // the CPU match plays exactly the rules the player tuned.
-      void armPrediction(playerId, kind === "cpu" ? toConfig(settings) : defaultConfig());
+    },
+    onSeated: (seated) => {
+      hud.setMode(kind, seated.player_id);
+      if (kind === "online") {
+        roomCode = seated.code;
+        roomPlayer = seated.player_id;
+        lobby.showRoom(seated.code, seated.player_id);
+      }
+      // Prediction arms with the room's rules: the same config ticks the
+      // authority and the prediction, so they cannot disagree (ADR 0014).
+      void armPrediction(seated.player_id, seated.config);
+    },
+    onLobby: (lobbyMessage) => {
+      if (kind === "online") {
+        lobby.update(lobbyMessage);
+      }
     },
     onSnapshot: (state) => {
       latestState = state;
       server?.reconcile(state);
+      if (kind === "online" && state.status === "Playing") {
+        // The match is under way: the lobby has done its job.
+        lobby.hide();
+      }
     },
     onError: (message) => hud.setStatus(message),
   });
   connection = conn;
   hud.setMode(kind, null);
-}
-
-/** The default rules, as a config: what an online match plays until rooms
- * carry settings of their own. */
-function defaultConfig(): MatchConfig {
-  return toConfig(DEFAULT_SETTINGS);
+  if (kind === "online") {
+    lobby.showAsk();
+  }
 }
 
 /**
- * Turn on client-side prediction once the welcome tells us which paddle we
- * control. Prediction is an enhancement: until it is armed (or if the WASM
- * core fails to load) the client renders the authoritative snapshots as-is.
+ * Turn on client-side prediction once the room seats us. Prediction is an
+ * enhancement: until it is armed (or if the WASM core fails to load) the
+ * client renders the authoritative snapshots as-is.
  */
 async function armPrediction(playerId: number, config: MatchConfig): Promise<void> {
   const mine = generation;
@@ -216,6 +237,9 @@ function stopServer(): void {
   server = null;
   connection?.close();
   connection = null;
+  roomCode = null;
+  roomPlayer = null;
+  lobby.hide();
 }
 
 // --- hotseat session: two humans, one keyboard, the WASM core in-browser ---
@@ -297,9 +321,21 @@ function updateModeButtons(): void {
 controls.online.addEventListener("click", () => void setMode("online"));
 controls.hotseat.addEventListener("click", () => void setMode("hotseat"));
 controls.cpu.addEventListener("click", () => void setMode("cpu"));
-// A finished local match restarts in the same mode; a difficulty change
-// restarts the CPU match so it takes effect at once.
-controls.rematch.addEventListener("click", () => void setMode(mode));
+// A finished match restarts: a local match in place; a server match asks the
+// room for a rematch (ADR 0015) — an online room returns to its lobby, a CPU
+// room restarts at once.
+controls.rematch.addEventListener("click", () => {
+  if (mode === "hotseat") {
+    void setMode("hotseat");
+  } else if (connection !== null) {
+    connection.sendRematch();
+    if (mode === "online" && roomCode !== null && roomPlayer !== null) {
+      lobby.showRoom(roomCode, roomPlayer);
+    }
+  } else {
+    void setMode(mode);
+  }
+});
 controls.difficulty.addEventListener("change", () => {
   if (mode === "cpu") {
     void setMode("cpu");
@@ -336,11 +372,11 @@ function animate(now: number): void {
   }
   if (latestState !== null) {
     renderer.render(latestState);
-    hud.update(latestState, mode);
+    hud.update(latestState);
   }
   controls.rematch.hidden = !(
-    (mode === "hotseat" || mode === "cpu") &&
-    latestState?.status === "Finished"
+    latestState?.status === "Finished" &&
+    (mode === "hotseat" || connection !== null)
   );
 }
 

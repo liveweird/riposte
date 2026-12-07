@@ -59,7 +59,7 @@ export class Hud {
   }
 
   /** Refresh score and status line from the latest game state. */
-  update(state: GameState | null, mode: Mode): void {
+  update(state: GameState | null): void {
     if (state === null) {
       return;
     }
@@ -80,9 +80,9 @@ export class Hud {
     if (state.status === "Finished") {
       const winner = state.score.left > state.score.right ? 1 : 2;
       this.setStatus(`Player ${winner} wins`);
-    } else if (mode === "online" && state.status === "Waiting") {
-      this.setStatus("Waiting for an opponent…");
     } else {
+      // The lobby panel owns the waiting story (ADR 0015); the status line
+      // stays for errors and the winner, so a refusal is never clobbered.
       this.setStatus(null);
     }
   }

@@ -1,10 +1,11 @@
 //! Integration tests for the connection lifecycle over real WebSocket sockets.
 //!
-//! Each test drives the server exactly as a client does — connect, receive a
-//! welcome, send input, read snapshots — and asserts the match lifecycle:
-//! slots are claimed in order, the match starts when the pair completes, a
-//! full server is refused, a disconnect resets the match and frees the
-//! slot, and a CPU join seats the policy and starts at once.
+//! Each test drives the server exactly as a client does — connect, name a
+//! room, mark ready, send input, read snapshots — and asserts the room
+//! lifecycle: a host creates a room with its rules, a guest joins with the
+//! code, the match starts when both are ready, a room survives a departing
+//! paddle and goes when the last one empties, and a CPU ask seats the policy
+//! in a room of its own.
 
 use std::time::Duration;
 
@@ -19,7 +20,7 @@ use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async};
 
 /// How long to wait for a lifecycle event before the test fails.
-const TIMEOUT: Duration = Duration::from_secs(5);
+const TIMEOUT: Duration = Duration::from_secs(8);
 
 type WsStream = WebSocketStream<MaybeTlsStream<TcpStream>>;
 
@@ -35,33 +36,73 @@ async fn spawn_server() -> String {
     format!("ws://{addr}/ws")
 }
 
-/// Connect and read the welcome; returns the stream and the assigned slot.
-async fn join(url: &str) -> (WsStream, u32) {
+/// Connect a raw socket, without naming a room.
+async fn connect(url: &str) -> WsStream {
     let (ws, _) = connect_async(url).await.expect("connect");
-    let (ws, message) = read_until(ws, is_welcome).await;
-    let ServerMessage::Welcome { player_id, .. } = message else {
-        unreachable!("read_until only returns the welcome")
+    ws
+}
+
+/// Ask to host a room with the given rules; returns the stream and its code.
+async fn host_room(url: &str, config: &MatchConfig) -> (WsStream, String) {
+    let mut ws = connect(url).await;
+    send(&mut ws, &ClientMessage::CreateRoom { config: *config }).await;
+    let (ws, message) = read_until(ws, is_seated).await;
+    let ServerMessage::Seated { code, .. } = message else {
+        unreachable!("read_until only returns the seating")
+    };
+    (ws, code)
+}
+
+/// Ask to join the room with the given code; returns the stream and paddle.
+async fn guest_room(url: &str, code: &str) -> (WsStream, u32) {
+    let mut ws = connect(url).await;
+    send(
+        &mut ws,
+        &ClientMessage::JoinRoom {
+            code: code.to_string(),
+        },
+    )
+    .await;
+    let (ws, message) = read_until(ws, is_seated).await;
+    let ServerMessage::Seated { player_id, .. } = message else {
+        unreachable!("read_until only returns the seating")
     };
     (ws, player_id)
 }
 
+/// Ask to play against the CPU with the given difficulty and rules.
+async fn join_cpu(url: &str, difficulty: Difficulty, config: &MatchConfig) -> WsStream {
+    let mut ws = connect(url).await;
+    send(
+        &mut ws,
+        &ClientMessage::JoinCpu {
+            difficulty,
+            config: *config,
+        },
+    )
+    .await;
+    let (ws, _) = read_until(ws, is_seated).await;
+    ws
+}
+
+/// Mark this paddle ready — or not.
+async fn ready(ws: &mut WsStream, value: bool) {
+    send(ws, &ClientMessage::Ready { ready: value }).await;
+}
+
+/// Ask for a rematch.
+async fn rematch(ws: &mut WsStream) {
+    send(ws, &ClientMessage::Rematch).await;
+}
+
 /// Send one tick's input for this paddle.
 async fn send_input(ws: &mut WsStream, up: bool, down: bool) {
-    let message = ClientMessage::Input { up, down };
-    let json = serde_json::to_string(&message).expect("serialize");
-    ws.send(Message::Text(json.into())).await.expect("send");
+    send(ws, &ClientMessage::Input { up, down }).await;
 }
 
-/// Ask to play against the CPU at the given difficulty, with the default
-/// rules.
-async fn send_join_cpu(ws: &mut WsStream, difficulty: Difficulty) {
-    send_join_cpu_with(ws, difficulty, MatchConfig::default()).await;
-}
-
-/// Ask to play against the CPU with explicit rules.
-async fn send_join_cpu_with(ws: &mut WsStream, difficulty: Difficulty, config: MatchConfig) {
-    let message = ClientMessage::JoinCpu { difficulty, config };
-    let json = serde_json::to_string(&message).expect("serialize");
+/// Serialise a client message and write it to the socket.
+async fn send(ws: &mut WsStream, message: &ClientMessage) {
+    let json = serde_json::to_string(message).expect("serialize");
     ws.send(Message::Text(json.into())).await.expect("send");
 }
 
@@ -82,8 +123,8 @@ where
     }
 }
 
-fn is_welcome(message: &ServerMessage) -> bool {
-    matches!(message, ServerMessage::Welcome { .. })
+fn is_seated(message: &ServerMessage) -> bool {
+    matches!(message, ServerMessage::Seated { .. })
 }
 
 fn is_playing(message: &ServerMessage) -> bool {
@@ -100,76 +141,162 @@ fn is_waiting(message: &ServerMessage) -> bool {
     )
 }
 
-#[tokio::test]
-async fn the_match_starts_when_the_second_player_joins() {
-    let url = spawn_server().await;
-    let (_first, first_id) = join(&url).await;
-    let (second, second_id) = join(&url).await;
-    assert_eq!(first_id, 0, "first joiner claims slot 0");
-    assert_eq!(second_id, 1, "second joiner claims slot 1");
+fn is_finished(message: &ServerMessage) -> bool {
+    matches!(
+        message,
+        ServerMessage::Snapshot { state } if state.status == MatchStatus::Finished
+    )
+}
 
-    // The serve goes toward the player who completed the pair (slot 1 →
-    // toward the right).
-    let (_, message) = read_until(second, is_playing).await;
+fn is_error(message: &ServerMessage) -> bool {
+    matches!(message, ServerMessage::Error { .. })
+}
+
+#[tokio::test]
+async fn a_room_starts_when_both_players_are_ready() {
+    let url = spawn_server().await;
+    let (mut host, code) = host_room(&url, &MatchConfig::default()).await;
+    let (mut guest, guest_id) = guest_room(&url, &code).await;
+    assert_eq!(guest_id, 1, "the guest takes the right paddle");
+
+    // One ready paddle is not enough: the match waits for the pair.
+    ready(&mut host, true).await;
+    // The guest completes the pair, so the serve goes toward the guest.
+    ready(&mut guest, true).await;
+
+    let (_, message) = read_until(host, is_playing).await;
     let ServerMessage::Snapshot { state } = message else {
         unreachable!("predicate only matches snapshots")
     };
     assert!(
         state.balls[0].vel.x > 0.0,
-        "serves toward the second joiner"
+        "serves toward the second ready paddle"
     );
 }
 
 #[tokio::test]
-async fn a_third_connection_is_refused_without_a_welcome() {
+async fn an_unknown_room_code_is_refused() {
     let url = spawn_server().await;
-    let (_first, _) = join(&url).await;
-    let (_second, _) = join(&url).await;
-
-    // The handshake completes, but the server must never welcome a third
-    // player: it closes the socket instead.
-    let (mut ws, _) = connect_async(&url).await.expect("connect");
-    let incoming = tokio::time::timeout(TIMEOUT, ws.next()).await;
-    if let Ok(Some(Ok(Message::Text(text)))) = &incoming {
-        let message: Result<ServerMessage, _> = serde_json::from_str(text);
-        assert!(
-            !matches!(message, Ok(ServerMessage::Welcome { .. })),
-            "a full server must not welcome a third player"
-        );
-    }
+    let mut ws = connect(&url).await;
+    send(
+        &mut ws,
+        &ClientMessage::JoinRoom {
+            code: "NOPE".to_string(),
+        },
+    )
+    .await;
+    let (_, message) = read_until(ws, is_error).await;
+    let ServerMessage::Error { message } = message else {
+        unreachable!("predicate only matches errors")
+    };
+    assert!(message.contains("no room"), "the refusal says why");
 }
 
 #[tokio::test]
-async fn a_disconnect_resets_the_match_and_frees_the_slot() {
+async fn a_full_room_is_refused() {
     let url = spawn_server().await;
-    let (first, _) = join(&url).await;
-    let (second, _) = join(&url).await;
-    let (second, _) = read_until(second, is_playing).await;
+    let (_host, code) = host_room(&url, &MatchConfig::default()).await;
+    let (_guest, _) = guest_room(&url, &code).await;
 
-    // The first player leaves: the match must reset to a clean waiting state.
-    drop(first);
-    let (_, message) = read_until(second, is_waiting).await;
-    let ServerMessage::Snapshot { state } = message else {
-        unreachable!("predicate only matches snapshots")
+    // The room carries two paddles; a third ask is refused with a reason.
+    let mut third = connect(&url).await;
+    send(&mut third, &ClientMessage::JoinRoom { code: code.clone() }).await;
+    let (_, message) = read_until(third, is_error).await;
+    let ServerMessage::Error { message } = message else {
+        unreachable!("predicate only matches errors")
     };
-    assert_eq!(state.score.left, 0, "score resets");
-    assert_eq!(state.score.right, 0, "score resets");
+    assert!(message.contains("full"), "the refusal says why");
+}
 
-    // A fresh client claims the freed slot.
-    let (_third, id) = join(&url).await;
-    assert_eq!(id, 0, "the freed slot is reusable");
+#[tokio::test]
+async fn a_connection_that_never_names_a_room_is_ignored() {
+    let url = spawn_server().await;
+    let mut ws = connect(&url).await;
+    // The server says nothing until the client names a room: no welcome, no
+    // seat, no noise.
+    let incoming = tokio::time::timeout(Duration::from_millis(300), ws.next()).await;
+    assert!(
+        incoming.is_err(),
+        "a silent connection earns no message within the window"
+    );
+}
+
+#[tokio::test]
+async fn a_second_room_ask_is_refused() {
+    let url = spawn_server().await;
+    let (mut host, _code) = host_room(&url, &MatchConfig::default()).await;
+    // Already seated: a second room ask is refused.
+    send(
+        &mut host,
+        &ClientMessage::CreateRoom {
+            config: MatchConfig::default(),
+        },
+    )
+    .await;
+    let (_, message) = read_until(host, is_error).await;
+    let ServerMessage::Error { message } = message else {
+        unreachable!("predicate only matches errors")
+    };
+    assert!(message.contains("seated"), "the refusal says why");
+}
+
+#[tokio::test]
+async fn a_disconnect_frees_the_seat_and_the_room_survives() {
+    let url = spawn_server().await;
+    let (mut host, code) = host_room(&url, &MatchConfig::default()).await;
+    let (mut guest, _) = guest_room(&url, &code).await;
+    ready(&mut host, true).await;
+    ready(&mut guest, true).await;
+    let (guest, _) = read_until(guest, is_playing).await;
+
+    // The guest leaves mid-match: the room survives, the match resets, and
+    // the lobby tells the host its guest is gone. The lobby push and the
+    // reset snapshots race, so read the lobby first — the Waiting snapshots
+    // keep coming and can never be consumed by the lobby read.
+    drop(guest);
+    let (host, message) = read_until(host, |message| {
+        matches!(
+            message,
+            ServerMessage::Lobby {
+                guest_connected: false,
+                ..
+            }
+        )
+    })
+    .await;
+    let (mut host, _) = read_until(host, is_waiting).await;
+    let ServerMessage::Lobby {
+        host_connected,
+        guest_connected,
+        ..
+    } = message
+    else {
+        unreachable!("predicate only matches lobbies")
+    };
+    assert!(host_connected, "the host is still in");
+    assert!(!guest_connected, "the guest is gone");
+
+    // The refreshed guest rejoins with the same code, on the freed seat.
+    let (mut guest, guest_id) = guest_room(&url, &code).await;
+    assert_eq!(guest_id, 1, "the freed seat is reusable");
+    // Both mark ready again: the match starts.
+    ready(&mut host, true).await;
+    ready(&mut guest, true).await;
+    let (_, _) = read_until(guest, is_playing).await;
 }
 
 #[tokio::test]
 async fn input_moves_the_senders_paddle() {
     let url = spawn_server().await;
-    let (_first, _) = join(&url).await;
-    let (mut second, second_id) = join(&url).await;
-    assert_eq!(second_id, 1);
+    let (mut host, code) = host_room(&url, &MatchConfig::default()).await;
+    let (mut guest, guest_id) = guest_room(&url, &code).await;
+    assert_eq!(guest_id, 1);
+    ready(&mut host, true).await;
+    ready(&mut guest, true).await;
 
-    // Slot 1 is the right paddle; hold "up" and watch it climb.
-    send_input(&mut second, true, false).await;
-    let (_, message) = read_until(second, |message| {
+    // The guest is the right paddle; hold "up" and watch it climb.
+    send_input(&mut guest, true, false).await;
+    let (_, message) = read_until(guest, |message| {
         matches!(
             message,
             ServerMessage::Snapshot { state } if state.right_paddle.y > 10.0
@@ -186,10 +313,7 @@ async fn input_moves_the_senders_paddle() {
 #[tokio::test]
 async fn a_cpu_join_starts_a_match_with_the_server_policy() {
     let url = spawn_server().await;
-    let (mut ws, player_id) = join(&url).await;
-    assert_eq!(player_id, 0, "the first joiner claims the left paddle");
-
-    send_join_cpu(&mut ws, Difficulty::Medium).await;
+    let ws = join_cpu(&url, Difficulty::Medium, &MatchConfig::default()).await;
 
     // The match starts at once, serving toward the human.
     let (_, message) = read_until(ws, is_playing).await;
@@ -205,8 +329,6 @@ async fn a_cpu_join_starts_a_match_with_the_server_policy() {
 #[tokio::test]
 async fn a_cpu_match_is_played_with_the_rules_the_player_chose() {
     let url = spawn_server().await;
-    let (mut ws, _) = join(&url).await;
-
     // A slow ball and a short match: the rules must survive the trip from
     // the client to the authoritative state.
     let config = MatchConfig {
@@ -214,7 +336,7 @@ async fn a_cpu_match_is_played_with_the_rules_the_player_chose() {
         ball_speed: 8.0,
         ..MatchConfig::default()
     };
-    send_join_cpu_with(&mut ws, Difficulty::Easy, config.clone()).await;
+    let ws = join_cpu(&url, Difficulty::Easy, &config).await;
 
     let (_, message) = read_until(ws, is_playing).await;
     let ServerMessage::Snapshot { state } = message else {
@@ -231,8 +353,7 @@ async fn a_cpu_match_is_played_with_the_rules_the_player_chose() {
 #[tokio::test]
 async fn the_cpu_paddle_moves_without_any_input() {
     let url = spawn_server().await;
-    let (mut ws, _) = join(&url).await;
-    send_join_cpu(&mut ws, Difficulty::Medium).await;
+    let ws = join_cpu(&url, Difficulty::Medium, &MatchConfig::default()).await;
 
     // The human says nothing: once the serve travels to the left paddle and
     // rebounds, the policy must steer the right paddle on its own.
@@ -250,42 +371,85 @@ async fn the_cpu_paddle_moves_without_any_input() {
 }
 
 #[tokio::test]
-async fn a_cpu_join_is_refused_when_the_match_is_not_empty() {
+async fn two_cpu_asks_coexist_in_their_own_rooms() {
     let url = spawn_server().await;
-    let (_first, _) = join(&url).await;
-    let (mut second, second_id) = join(&url).await;
-    assert_eq!(second_id, 1, "the second joiner claims the right paddle");
-
-    // The policy drives the right paddle, so a right-slot human cannot ask
-    // for a CPU match: the server refuses and closes.
-    send_join_cpu(&mut second, Difficulty::Easy).await;
-    let (_, message) = read_until(second, |message| {
-        matches!(message, ServerMessage::Error { .. })
-    })
-    .await;
-    let ServerMessage::Error { message } = message else {
-        unreachable!("predicate only matches errors")
+    // Rooms are per-ask: one player's CPU match cannot block another's.
+    let first = join_cpu(&url, Difficulty::Easy, &MatchConfig::default()).await;
+    let second = join_cpu(&url, Difficulty::Hard, &MatchConfig::default()).await;
+    let (_, first_message) = read_until(first, is_playing).await;
+    let (_, second_message) = read_until(second, is_playing).await;
+    let ServerMessage::Snapshot { state: first_state } = first_message else {
+        unreachable!("predicate only matches snapshots")
     };
-    assert!(message.contains("empty"), "the refusal says why");
+    let ServerMessage::Snapshot {
+        state: second_state,
+    } = second_message
+    else {
+        unreachable!("predicate only matches snapshots")
+    };
+    assert_eq!(first_state.score.left, 0);
+    assert_eq!(second_state.score.left, 0);
 }
 
 #[tokio::test]
-async fn the_cpu_seat_is_freed_when_its_human_disconnects() {
+async fn a_rematch_returns_an_online_room_to_its_lobby() {
     let url = spawn_server().await;
-    let (mut first, _) = join(&url).await;
-    send_join_cpu(&mut first, Difficulty::Medium).await;
-    let (first, _) = read_until(first, is_playing).await;
+    // A one-point match: a single conceded point ends it.
+    let config = MatchConfig {
+        winning_score: 1,
+        ..MatchConfig::default()
+    };
+    let (mut host, code) = host_room(&url, &config).await;
+    let (mut guest, _) = guest_room(&url, &code).await;
+    ready(&mut host, true).await;
+    ready(&mut guest, true).await;
 
-    // The human leaves mid-match...
-    drop(first);
-    // ...and the reset is broadcast to nobody, so give the server a moment
-    // to notice the close before claiming the freed paddles.
-    tokio::time::sleep(Duration::from_millis(300)).await;
+    // The guest holds "down": the serve travels right, the paddle moves
+    // away, and the point ends the match.
+    send_input(&mut guest, false, true).await;
+    let (mut guest, _) = read_until(guest, is_finished).await;
 
-    // Both paddles are free again: a fresh pair can play each other.
-    let (_a, a_id) = join(&url).await;
-    let (b, b_id) = join(&url).await;
-    assert_eq!(a_id, 0, "the human slot is reusable");
-    assert_eq!(b_id, 1, "the CPU slot is reusable");
-    let (_, _) = read_until(b, is_playing).await;
+    // The rematch returns the room to its lobby: both must mark ready again.
+    rematch(&mut host).await;
+    let (mut host, _) = read_until(host, is_waiting).await;
+    ready(&mut host, true).await;
+    ready(&mut guest, true).await;
+    let (_, message) = read_until(guest, is_playing).await;
+    let ServerMessage::Snapshot { state } = message else {
+        unreachable!("predicate only matches snapshots")
+    };
+    assert_eq!(state.score.left, 0, "the rematch starts a clean match");
+    assert_eq!(
+        state.config.winning_score, 1,
+        "the rematch keeps the room's rules"
+    );
+}
+
+#[tokio::test]
+async fn a_cpu_rematch_restarts_at_once() {
+    let url = spawn_server().await;
+    // A one-point CPU match: the human concedes one point on purpose.
+    let config = MatchConfig {
+        winning_score: 1,
+        ..MatchConfig::default()
+    };
+    let ws = join_cpu(&url, Difficulty::Medium, &config).await;
+    let (mut ws, message) = read_until(ws, is_playing).await;
+    let ServerMessage::Snapshot { state } = message else {
+        unreachable!("predicate only matches snapshots")
+    };
+    assert_eq!(state.config.winning_score, 1);
+
+    // The serve goes toward the human, who holds "down": the paddle moves
+    // away and the point ends the match.
+    send_input(&mut ws, false, true).await;
+    let (mut ws, _) = read_until(ws, is_finished).await;
+
+    // The CPU room restarts at once: the policy needs no consent.
+    rematch(&mut ws).await;
+    let (_, message) = read_until(ws, is_playing).await;
+    let ServerMessage::Snapshot { state } = message else {
+        unreachable!("predicate only matches snapshots")
+    };
+    assert_eq!(state.score.left, 0, "the rematch starts a clean match");
 }

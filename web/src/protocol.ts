@@ -164,13 +164,23 @@ export type GameState = {
 export type Difficulty = "easy" | "medium" | "hard";
 
 export type ClientMessage =
-  | { type: "join"; name: string }
+  | { type: "create_room"; config: MatchConfig }
+  | { type: "join_room"; code: string }
   | { type: "join_cpu"; difficulty: Difficulty; config: MatchConfig }
+  | { type: "ready"; ready: boolean }
+  | { type: "rematch" }
   | { type: "input"; up: boolean; down: boolean }
   | { type: "ping"; t: number };
 
 export type ServerMessage =
-  | { type: "welcome"; player_id: number; match_id: number }
+  | { type: "seated"; code: string; player_id: number; config: MatchConfig }
+  | {
+      type: "lobby";
+      host_connected: boolean;
+      guest_connected: boolean;
+      host_ready: boolean;
+      guest_ready: boolean;
+    }
   | { type: "snapshot"; state: GameState }
   | { type: "pong"; t: number }
   | { type: "error"; message: string };

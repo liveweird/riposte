@@ -102,3 +102,4 @@ Current ADRs:
 - **0012** — Post-milestone cleanup: dead variants removed, constants generated, naming realigned.
 - **0013** — Power-ups: the court becomes a minefield — eight power-ups, two activation mechanics, seeded spawning.
 - **0014** — Game configuration: the player sets the rules — the config rides the state, sanitised at the door.
+- **0015** — Room codes: online play becomes invitational — the server hosts rooms; a code is a handshake.

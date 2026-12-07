@@ -1,11 +1,12 @@
 // End-to-end smoke test against a running Riposte stack.
 //
 // Drives a full client lifecycle through the deployed topology
-// (nginx → authoritative server): two players join, the match starts toward
-// the second joiner, input reaches the sender's paddle and is seen by the
-// other client, keep-alive round-trips, a third connection is refused, and a
-// CPU join seats the server policy once the server is empty again.
-// Exits non-zero on the first failed check.
+// (nginx → authoritative server): a host creates a room, a guest joins with
+// its code, both mark ready and the match starts toward the second ready
+// paddle, input reaches the sender's paddle and is seen by the other client,
+// keep-alive round-trips, a full room is refused, and a CPU ask seats the
+// server policy in a room of its own. Exits non-zero on the first failed
+// check.
 //
 // Usage: node e2e/smoke.mjs [ws://host:port/ws]   (default: Compose stack)
 
@@ -28,20 +29,6 @@ function connect(url) {
     socket.onopen = () => resolve(socket);
     socket.onerror = () => reject(new Error(`cannot connect to ${url}`));
   });
-}
-
-async function connectWithRetry(url) {
-  const deadline = Date.now() + STARTUP_GRACE_MS;
-  for (;;) {
-    try {
-      return await connect(url);
-    } catch (error) {
-      if (Date.now() > deadline) {
-        throw error;
-      }
-      await new Promise((resolve) => setTimeout(resolve, 1000));
-    }
-  }
 }
 
 // The next message matching `predicate`; non-matching messages (the snapshot
@@ -78,27 +65,42 @@ function send(socket, message) {
   socket.send(JSON.stringify(message));
 }
 
-// Connect and receive a welcome, retrying until the server has noticed any
-// recent disconnects: the match reset is broadcast to nobody, and a
-// connection to a not-yet-freed server closes without a welcome.
-async function connectWelcomed(url) {
+// Connect, retrying until the stack is up.
+async function connectWithRetry(url) {
   const deadline = Date.now() + STARTUP_GRACE_MS;
   for (;;) {
-    const socket = await connect(url).catch(() => null);
-    if (socket !== null) {
-      const welcome = await nextMessage(socket, (m) => m.type === "welcome", "welcome")
-        .then((message) => message)
-        .catch(() => null);
-      if (welcome !== null) {
-        return { socket, welcome };
+    try {
+      return await connect(url);
+    } catch (error) {
+      if (Date.now() > deadline) {
+        throw error;
       }
-      socket.close();
+      await new Promise((resolve) => setTimeout(resolve, 1000));
     }
-    if (Date.now() > deadline) {
-      throw new Error("FAIL: the server never welcomed a joiner");
-    }
-    await new Promise((resolve) => setTimeout(resolve, 500));
   }
+}
+
+// Connect and ask to host a room with the default rules; returns the socket
+// and its seating (code, paddle, rules).
+async function hostRoom(url) {
+  const socket = await connectWithRetry(url);
+  send(socket, { type: "create_room", config: DEFAULT_CONFIG });
+  const seated = await nextMessage(socket, (m) => m.type === "seated", "seated");
+  return { socket, seated };
+}
+
+// Connect and ask to join the room with the given code; returns the socket
+// and its seating.
+async function joinRoom(url, code) {
+  const socket = await connectWithRetry(url);
+  send(socket, { type: "join_room", code });
+  const seated = await nextMessage(socket, (m) => m.type === "seated", "seated");
+  return { socket, seated };
+}
+
+// Mark this paddle ready.
+function ready(socket) {
+  send(socket, { type: "ready", ready: true });
 }
 
 const isSnapshot = (message) => message.type === "snapshot";
@@ -121,10 +123,17 @@ const DEFAULT_CONFIG = {
 };
 
 async function main() {
-  // Player 1 joins and is welcomed into slot 0.
-  const alice = await connectWithRetry(URL);
-  const welcome = await nextMessage(alice, (m) => m.type === "welcome", "welcome");
-  check(welcome.player_id === 0, "first player is welcomed as player 1 (slot 0)");
+  // The host creates a room and is seated on the left paddle.
+  const { socket: alice, seated: aliceSeat } = await hostRoom(URL);
+  check(aliceSeat.player_id === 0, "the host is seated as player 1");
+  check(
+    typeof aliceSeat.code === "string" && aliceSeat.code.length === 4,
+    "the room carries a four-character code",
+  );
+  check(
+    aliceSeat.config.winning_score === DEFAULT_CONFIG.winning_score,
+    "the seating carries the rules the host chose",
+  );
 
   // Snapshots stream and keep-alive round-trips.
   const snapshot = await nextMessage(alice, isSnapshot, "first snapshot");
@@ -144,12 +153,22 @@ async function main() {
   const pong = await nextMessage(alice, (m) => m.type === "pong", "pong");
   check(pong.t === 42, "ping round-trips as pong");
 
-  // Player 2 joins: the match starts, served toward the second joiner.
-  const bob = await connectWithRetry(URL);
-  const bobWelcome = await nextMessage(bob, (m) => m.type === "welcome", "second welcome");
-  check(bobWelcome.player_id === 1, "second player is welcomed as player 2 (slot 1)");
+  // The guest joins with the code: the lobby tells the host its guest arrived.
+  const { socket: bob, seated: bobSeat } = await joinRoom(URL, aliceSeat.code);
+  check(bobSeat.player_id === 1, "the guest is seated as player 2");
+  check(bobSeat.code === aliceSeat.code, "the guest joins the host's room");
+  const lobby = await nextMessage(
+    alice,
+    (m) => m.type === "lobby" && m.guest_connected,
+    "lobby update",
+  );
+  check(!lobby.host_ready && !lobby.guest_ready, "the lobby starts unready");
+
+  // Both mark ready: the match starts, served toward the second ready paddle.
+  ready(alice);
+  ready(bob);
   const playing = await nextMessage(alice, isPlaying, "match start");
-  check(playing.state.balls[0].vel.x > 0, "serve goes toward the second joiner");
+  check(playing.state.balls[0].vel.x > 0, "serve goes toward the second ready paddle");
 
   // Input from player 1 moves the left paddle; player 2 sees it too.
   send(alice, { type: "input", up: true, down: false });
@@ -200,36 +219,33 @@ async function main() {
   );
   check(powerUp.ticks > 0, "the spawn starts full-lived");
 
-  // The server is full: a third connection must not be welcomed.
-  let thirdWelcomed = false;
-  const carol = await connect(URL).catch(() => null);
-  if (carol !== null) {
-    thirdWelcomed = await nextMessage(carol, (m) => m.type === "welcome", "welcome")
-      .then(() => true)
-      .catch(() => false);
-    carol.close();
-  }
-  check(!thirdWelcomed, "a third connection is refused without a welcome");
+  // The room is full: a third ask with the same code is refused with a reason.
+  const carol = await connectWithRetry(URL);
+  send(carol, { type: "join_room", code: aliceSeat.code });
+  const refusal = await nextMessage(carol, (m) => m.type === "error", "refusal");
+  check(refusal.message.includes("full"), "a full room is refused with a reason");
+  carol.close();
 
   alice.close();
   bob.close();
 
-  // The CPU case: with the pair gone the server frees its slots, and a lone
-  // joiner can ask for the CPU — with rules of their own choosing.
-  const { socket: cpuJoiner, welcome: cpuWelcome } = await connectWelcomed(URL);
-  check(cpuWelcome.player_id === 0, "the CPU joiner is welcomed as player 1");
+  // The CPU case: a lone ask seats the server policy in a room of its own —
+  // with rules of the player's choosing.
+  const cpuSocket = await connectWithRetry(URL);
   const cpuConfig = { ...DEFAULT_CONFIG, ball_speed: 20 };
-  send(cpuJoiner, { type: "join_cpu", difficulty: "medium", config: cpuConfig });
-  const cpuPlaying = await nextMessage(cpuJoiner, isPlaying, "cpu match start");
+  send(cpuSocket, { type: "join_cpu", difficulty: "medium", config: cpuConfig });
+  const cpuSeat = await nextMessage(cpuSocket, (m) => m.type === "seated", "cpu seated");
+  check(cpuSeat.player_id === 0, "the CPU joiner is seated as player 1");
+  const cpuPlaying = await nextMessage(cpuSocket, isPlaying, "cpu match start");
   check(cpuPlaying.state.balls[0].vel.x < 0, "the CPU match serves toward the human");
   check(
     cpuPlaying.state.config.ball_speed === 20,
     "the match carries the rules the player chose",
   );
   const cpuMoved = (m) => isSnapshot(m) && m.state.right_paddle.y !== 9;
-  await nextMessage(cpuJoiner, cpuMoved, "cpu paddle movement");
+  await nextMessage(cpuSocket, cpuMoved, "cpu paddle movement");
   check(true, "the server CPU steers without any input");
-  cpuJoiner.close();
+  cpuSocket.close();
 
   console.log("SMOKE OK");
 }

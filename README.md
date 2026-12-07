@@ -16,6 +16,9 @@ in the browser.
 > The player sets the rules — match length, ball speed, acceleration, drop
 > frequency, effect duration, and the power-up cap — persisted between visits
 > ([ADR 0014](docs/adr/0014-game-configuration.md)).
+> Online play is invitational: a host generates a room code, a guest enters
+> it, both mark ready, and the match starts
+> ([ADR 0015](docs/adr/0015-room-codes.md)).
 
 Two paddles, one ball, first to 11. Play online, hotseat, or against the CPU
 — on a 3D court that keeps growing.
