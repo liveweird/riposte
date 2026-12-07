@@ -134,6 +134,16 @@ fn is_playing(message: &ServerMessage) -> bool {
     )
 }
 
+fn is_host_ready(message: &ServerMessage) -> bool {
+    matches!(
+        message,
+        ServerMessage::Lobby {
+            host_ready: true,
+            ..
+        }
+    )
+}
+
 fn is_waiting(message: &ServerMessage) -> bool {
     matches!(
         message,
@@ -161,6 +171,20 @@ async fn a_room_starts_when_both_players_are_ready() {
 
     // One ready paddle is not enough: the match waits for the pair.
     ready(&mut host, true).await;
+    // The readys are spaced so the pairing order is the test's, not the
+    // network's: the host waits for the lobby to confirm her ready landed
+    // before the guest marks hers, so the guest always completes the pair.
+    let (host, message) = read_until(host, is_host_ready).await;
+    assert!(
+        matches!(
+            &message,
+            ServerMessage::Lobby {
+                guest_ready: false,
+                ..
+            }
+        ),
+        "the guest is still unready"
+    );
     // The guest completes the pair, so the serve goes toward the guest.
     ready(&mut guest, true).await;
 

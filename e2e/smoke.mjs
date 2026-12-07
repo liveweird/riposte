@@ -165,7 +165,16 @@ async function main() {
   check(!lobby.host_ready && !lobby.guest_ready, "the lobby starts unready");
 
   // Both mark ready: the match starts, served toward the second ready paddle.
+  // The readys are spaced so the pairing order is the test's, not the
+  // network's: the host waits for the lobby to confirm her ready landed
+  // before the guest marks hers, so the guest always completes the pair.
   ready(alice);
+  const hostReady = await nextMessage(
+    alice,
+    (m) => m.type === "lobby" && m.host_ready,
+    "host ready",
+  );
+  check(!hostReady.guest_ready, "the guest is still unready");
   ready(bob);
   const playing = await nextMessage(alice, isPlaying, "match start");
   check(playing.state.balls[0].vel.x > 0, "serve goes toward the second ready paddle");
