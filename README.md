@@ -28,6 +28,9 @@ in the browser.
 > Bricks stand in the court's centre: the ball bounces off them and breaks
 > them down, and the wall the rally leaves erodes for the match
 > ([ADR 0018](docs/adr/0018-bricks.md)).
+> A moving paddle curls the ball with spin: the spinning ball bends in
+> flight, its speed untouched, and the CPU's prediction models the curve
+> ([ADR 0019](docs/adr/0019-spin.md)).
 
 Two paddles, one ball, first to 11. Play online, hotseat, or against the CPU
 — on a 3D court that keeps growing.

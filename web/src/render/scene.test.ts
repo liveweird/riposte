@@ -86,8 +86,8 @@ describe("GameScene", () => {
     scene.sync(
       matchState({
         balls: [
-          { pos: { x: 20, y: 13 }, vel: { x: 16, y: 0 }, toxic_ticks: 0 },
-          { pos: { x: 8, y: 4 }, vel: { x: -16, y: 0 }, toxic_ticks: 0 },
+          { pos: { x: 20, y: 13 }, vel: { x: 16, y: 0 }, toxic_ticks: 0, spin: 0 },
+          { pos: { x: 8, y: 4 }, vel: { x: -16, y: 0 }, toxic_ticks: 0, spin: 0 },
         ],
         left_paddle: { y: 4, height: PADDLE_HEIGHT, effects: [] },
         right_paddle: { y: 14, height: PADDLE_HEIGHT, effects: [] },
@@ -149,8 +149,8 @@ describe("GameScene", () => {
     scene.sync(
       matchState({
         balls: [
-          { pos: { x: 16, y: 9 }, vel: { x: 0, y: 0 }, toxic_ticks: 600 },
-          { pos: { x: 8, y: 4 }, vel: { x: -16, y: 0 }, toxic_ticks: 0 },
+          { pos: { x: 16, y: 9 }, vel: { x: 0, y: 0 }, toxic_ticks: 600, spin: 0 },
+          { pos: { x: 8, y: 4 }, vel: { x: -16, y: 0 }, toxic_ticks: 0, spin: 0 },
         ],
       }),
       new Effects(),
@@ -171,14 +171,16 @@ describe("GameScene", () => {
     // A ball at serve speed glows cool; one at top speed runs red-hot.
     scene.sync(
       matchState({
-        balls: [{ pos: { x: 16, y: 9 }, vel: { x: BALL_SPEED, y: 0 }, toxic_ticks: 0 }],
+        balls: [{ pos: { x: 16, y: 9 }, vel: { x: BALL_SPEED, y: 0 }, toxic_ticks: 0, spin: 0 }],
       }),
       new Effects(),
     );
     const cold = (scene.balls[0].material as THREE.MeshStandardMaterial).emissive.getHex();
     scene.sync(
       matchState({
-        balls: [{ pos: { x: 16, y: 9 }, vel: { x: MAX_BALL_SPEED, y: 0 }, toxic_ticks: 0 }],
+        balls: [
+          { pos: { x: 16, y: 9 }, vel: { x: MAX_BALL_SPEED, y: 0 }, toxic_ticks: 0, spin: 0 },
+        ],
       }),
       new Effects(),
     );
@@ -195,7 +197,7 @@ describe("GameScene", () => {
     scene.sync(
       matchState({
         tick: 10,
-        balls: [{ pos: { x: 16, y: 9 }, vel: { x: 0, y: 0 }, toxic_ticks: 600 }],
+        balls: [{ pos: { x: 16, y: 9 }, vel: { x: 0, y: 0 }, toxic_ticks: 600, spin: 0 }],
       }),
       new Effects(),
     );
@@ -328,7 +330,7 @@ describe("GameScene", () => {
     scene.sync(
       matchState({
         tick: 10,
-        balls: [{ pos: { x: 16, y: 9 }, vel: { x: 0, y: 0 }, toxic_ticks: 600 }],
+        balls: [{ pos: { x: 16, y: 9 }, vel: { x: 0, y: 0 }, toxic_ticks: 600, spin: 0 }],
       }),
       new Effects(),
     );

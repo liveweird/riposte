@@ -102,6 +102,29 @@ const CATCH_EPSILON: f64 = 0.001;
 /// rate, enough to bend a rally visibly without teleporting the ball (ADR
 /// 0017).
 const MAGNET_FORCE: f64 = 15.0;
+/// The default of the spin-strength knob (ADR 0019): the base feel. A
+/// multiplier on the spin a moving paddle imparts at contact — `0` is no
+/// curl, `1` the base feel, above it more. It travels with the generated
+/// constants, so the client's Settings panel derives its default from the
+/// same number the core ticks with.
+pub const SPIN_STRENGTH_DEFAULT: f64 = 1.0;
+/// The spin a paddle swipe imparts per unit of paddle displacement (ADR
+/// 0019): the curl is proportional to how far the paddle moved this tick, so
+/// a still paddle imparts none.
+const SPIN_IMPULSE: f64 = 4.0;
+/// The fixed ceiling on spin: no swipe, however hard, spins the ball past
+/// this. The spin-strength knob scales the impart, never the ceiling (ADR
+/// 0019).
+const MAX_SPIN: f64 = 1.5;
+/// How hard spin curls the heading, in radians per second per unit of spin:
+/// the velocity vector rotates by this times the spin each second (ADR 0019).
+const CURL_RATE: f64 = 1.2;
+/// The fraction of spin that survives each tick: the curl fades as the ball
+/// flies (ADR 0019).
+const SPIN_DECAY: f64 = 0.96;
+/// Below this the spin is dropped entirely, so a long flight ends unspun
+/// rather than curling forever (ADR 0019).
+const SPIN_EPSILON: f64 = 0.001;
 /// A brick's width and height, in court units (ADR 0018). The renderer draws
 /// each brick from the dimensions the snapshot carries, so these only shape
 /// the wall the simulation lays.
@@ -125,6 +148,7 @@ impl Default for MatchConfig {
             power_up_lifetime_ticks: POWERUP_LIFETIME_TICKS,
             effect_ticks: EFFECT_TICKS,
             toxic_lifetime_ticks: TOXIC_LIFETIME_TICKS,
+            spin_strength: SPIN_STRENGTH_DEFAULT,
         }
     }
 }
@@ -148,6 +172,7 @@ impl MatchConfig {
         let power_up_lifetime_ticks = self.power_up_lifetime_ticks.clamp(1, 100_000);
         let effect_ticks = self.effect_ticks.clamp(1, 100_000);
         let toxic_lifetime_ticks = self.toxic_lifetime_ticks.clamp(1, 100_000);
+        let spin_strength = self.spin_strength.clamp(0.0, 2.0);
         Self {
             winning_score,
             ball_speed,
@@ -160,6 +185,7 @@ impl MatchConfig {
             power_up_lifetime_ticks,
             effect_ticks,
             toxic_lifetime_ticks,
+            spin_strength,
         }
     }
 }
@@ -235,6 +261,7 @@ impl GameState {
                 pos: centre(),
                 vel: Vec2 { x: 0.0, y: 0.0 },
                 toxic_ticks: 0,
+                spin: 0.0,
             }],
             bricks: brick_wall(),
             left_paddle: centred_paddle(),
@@ -335,8 +362,8 @@ pub fn tick(state: &mut GameState, left: Input, right: Input) {
     // Effects tick first, so the paddles move with their live size and speed.
     step_effects(&mut state.left_paddle);
     step_effects(&mut state.right_paddle);
-    move_paddle(&mut state.left_paddle, left, dt);
-    move_paddle(&mut state.right_paddle, right, dt);
+    let left_dy = move_paddle(&mut state.left_paddle, left, dt);
+    let right_dy = move_paddle(&mut state.right_paddle, right, dt);
     step_power_ups(state);
     if state.serve_ticks > 0 {
         state.serve_ticks -= 1;
@@ -347,7 +374,10 @@ pub fn tick(state: &mut GameState, left: Input, right: Input) {
         // The magnets bend the balls before they move, so this tick's motion
         // already carries the pull or push (ADR 0017).
         step_magnets(state);
-        move_balls(state, dt);
+        // The spin curls the balls before they move too, exactly like the
+        // magnets: this tick's motion already carries the curve (ADR 0019).
+        state.balls.iter_mut().for_each(curl_step);
+        move_balls(state, dt, left_dy, right_dy);
         // A pending serve holds the balls, so ball power-ups only spring off
         // live play; paddle power-ups spring whenever a paddle can reach them.
         collect_ball_power_ups(state);
@@ -369,25 +399,31 @@ fn serve(state: &mut GameState) {
 }
 
 /// Move one paddle by its input, at its live (effect-adjusted) speed, clamped
-/// to the court by its live height.
-fn move_paddle(paddle: &mut Paddle, input: Input, dt: f64) {
+/// to the court by its live height, and return the displacement actually
+/// applied — a moving paddle's displacement is what spins the ball at
+/// contact (ADR 0019).
+fn move_paddle(paddle: &mut Paddle, input: Input, dt: f64) -> f64 {
     let direction = i8::from(input.up) - i8::from(input.down);
     let half = paddle.height / 2.0;
-    paddle.y = (paddle.y + f64::from(direction) * live_speed(paddle) * dt)
+    let next = (paddle.y + f64::from(direction) * live_speed(paddle) * dt)
         .clamp(half, COURT_HEIGHT - half);
+    let dy = next - paddle.y;
+    paddle.y = next;
+    dy
 }
 
 /// Move every ball, bounce it off the walls, paddles, and any power-up wall,
-/// settle collisions between the balls, then resolve exits.
-fn move_balls(state: &mut GameState, dt: f64) {
-    move_every_ball(state, dt);
+/// settle collisions between the balls, then resolve exits. The paddle
+/// displacements feed the spin imparted at paddle contact (ADR 0019).
+fn move_balls(state: &mut GameState, dt: f64, left_dy: f64, right_dy: f64) {
+    move_every_ball(state, dt, left_dy, right_dy);
     collide_balls(state);
     check_scores(state);
 }
 
 /// Integrate one tick of ball physics. The balls, paddles, walls, and bricks
 /// are disjoint fields, so the borrows do not overlap.
-fn move_every_ball(state: &mut GameState, dt: f64) {
+fn move_every_ball(state: &mut GameState, dt: f64, left_dy: f64, right_dy: f64) {
     let GameState {
         balls,
         bricks,
@@ -400,7 +436,7 @@ fn move_every_ball(state: &mut GameState, dt: f64) {
         ball.pos.x += ball.vel.x * dt;
         ball.pos.y += ball.vel.y * dt;
         bounce_walls(ball);
-        bounce_paddles(left_paddle, right_paddle, ball, config);
+        bounce_paddles(left_paddle, right_paddle, ball, config, left_dy, right_dy);
         bounce_power_up_walls(left_paddle, right_paddle, ball);
         bounce_bricks(bricks, ball);
     }
@@ -542,8 +578,28 @@ fn apply_magnets(paddle: &Paddle, plane_x: f64, balls: &mut [Ball], config: &Mat
     }
 }
 
+/// Curl the ball one tick (ADR 0019): rotate its velocity by its spin and
+/// decay the spin. The rotation preserves the speed exactly — it turns the
+/// heading, it never accelerates — so the speed-cap logic stays valid. It
+/// runs before the balls move, exactly like the magnets, so this tick's
+/// motion already carries the curve. A spin of zero costs nothing.
+pub(crate) fn curl_step(ball: &mut Ball) {
+    if ball.spin == 0.0 {
+        return;
+    }
+    let turn = ball.spin * CURL_RATE / f64::from(TICK_RATE);
+    let (sin, cos) = turn.sin_cos();
+    let (vx, vy) = (ball.vel.x, ball.vel.y);
+    ball.vel.x = vx * cos - vy * sin;
+    ball.vel.y = vx * sin + vy * cos;
+    ball.spin *= SPIN_DECAY;
+    if ball.spin.abs() < SPIN_EPSILON {
+        ball.spin = 0.0;
+    }
+}
+
 /// Reflect a ball off the top and bottom walls.
-fn bounce_walls(ball: &mut Ball) {
+pub(crate) fn bounce_walls(ball: &mut Ball) {
     if ball.pos.y - BALL_RADIUS < 0.0 {
         ball.pos.y = BALL_RADIUS;
         ball.vel.y = -ball.vel.y;
@@ -554,14 +610,26 @@ fn bounce_walls(ball: &mut Ball) {
 }
 
 /// Reflect a ball off whichever paddle it has reached, angling the rebound by
-/// how off-centre the hit was and accelerating the rally. A toxic ball curses
-/// whoever strikes it.
-fn bounce_paddles(left: &mut Paddle, right: &mut Paddle, ball: &mut Ball, config: &MatchConfig) {
+/// how off-centre the hit was and accelerating the rally. A moving paddle
+/// spins the ball at contact — the curl is proportional to the paddle's
+/// displacement this tick, signed by its direction, scaled by the
+/// spin-strength knob, and clamped to the fixed ceiling (ADR 0019); a still
+/// paddle imparts none. A toxic ball curses whoever strikes it.
+fn bounce_paddles(
+    left: &mut Paddle,
+    right: &mut Paddle,
+    ball: &mut Ball,
+    config: &MatchConfig,
+    left_dy: f64,
+    right_dy: f64,
+) {
     let hit_left =
         ball.vel.x < 0.0 && ball.pos.x - BALL_RADIUS <= PADDLE_INSET && covers(ball.pos.y, left);
     if hit_left {
         ball.pos.x = PADDLE_INSET + BALL_RADIUS;
         rebound(ball, left.y, left.height, 1.0, config);
+        ball.spin =
+            (ball.spin + SPIN_IMPULSE * left_dy * config.spin_strength).clamp(-MAX_SPIN, MAX_SPIN);
         if ball.toxic_ticks > 0 {
             curse(left, config);
         }
@@ -572,6 +640,8 @@ fn bounce_paddles(left: &mut Paddle, right: &mut Paddle, ball: &mut Ball, config
     if hit_right {
         ball.pos.x = COURT_WIDTH - PADDLE_INSET - BALL_RADIUS;
         rebound(ball, right.y, right.height, -1.0, config);
+        ball.spin =
+            (ball.spin + SPIN_IMPULSE * right_dy * config.spin_strength).clamp(-MAX_SPIN, MAX_SPIN);
         if ball.toxic_ticks > 0 {
             curse(right, config);
         }
@@ -767,6 +837,8 @@ fn award(state: &mut GameState, right_scored: bool) {
         pos: centre(),
         vel: Vec2 { x: 0.0, y: 0.0 },
         toxic_ticks: 0,
+        // A point clears the court's spin: the next rally starts unspun.
+        spin: 0.0,
     }];
     state.serve_right = !right_scored;
     state.serve_ticks = state.config.serve_delay_ticks;
@@ -936,6 +1008,7 @@ fn spawn_served_ball(state: &mut GameState, toxic_ticks: u32) {
             y: 0.0,
         },
         toxic_ticks,
+        spin: 0.0,
     });
 }
 
@@ -1498,6 +1571,7 @@ mod tests {
             pos: Vec2 { x, y },
             vel: Vec2 { x: vx, y: vy },
             toxic_ticks: 0,
+            spin: 0.0,
         }
     }
 
@@ -1835,6 +1909,7 @@ mod tests {
             },
             vel: Vec2 { x: 0.0, y: 0.0 },
             toxic_ticks: 0,
+            spin: 0.0,
         });
         tick(&mut state, Input::neutral(), Input::neutral());
         assert_eq!(state.score.left, 0, "an earlier exit scores nothing");
@@ -1927,6 +2002,7 @@ mod tests {
                 y: 0.0,
             },
             toxic_ticks: 0,
+            spin: 0.0,
         });
         let before: Vec<f64> = state.balls.iter().map(|b| b.vel.x.hypot(b.vel.y)).collect();
         speed_up_all_balls(&mut state);
@@ -1997,6 +2073,7 @@ mod tests {
         assert_eq!(config.power_up_lifetime_ticks, POWERUP_LIFETIME_TICKS);
         assert_eq!(config.effect_ticks, EFFECT_TICKS);
         assert_eq!(config.toxic_lifetime_ticks, TOXIC_LIFETIME_TICKS);
+        assert_eq!(config.spin_strength, SPIN_STRENGTH_DEFAULT);
     }
 
     #[test]
@@ -2072,6 +2149,7 @@ mod tests {
             power_up_lifetime_ticks: 0,
             effect_ticks: 0,
             toxic_lifetime_ticks: 0,
+            spin_strength: 99.0,
         };
         let config = absurd.sanitized();
         assert_eq!(config.winning_score, 1);
@@ -2090,6 +2168,7 @@ mod tests {
         assert!(config.power_up_lifetime_ticks >= 1);
         assert!(config.effect_ticks >= 1);
         assert!(config.toxic_lifetime_ticks >= 1);
+        assert_eq!(config.spin_strength, 2.0, "the spin knob folds into [0, 2]");
     }
 
     #[test]
@@ -2238,5 +2317,229 @@ mod tests {
             });
             assert!(clear, "seed {seed} spawned a power-up inside a brick");
         }
+    }
+
+    // --- Milestone 12: spin — the moving paddle curls the ball (ADR 0019) ---
+
+    /// One tick of a ball about to strike the left paddle, which swipes by
+    /// one tick's full-speed displacement at the given knob; returns the
+    /// spin the strike imparted.
+    fn swiped_spin(spin_strength: f64) -> f64 {
+        let mut state = playing();
+        state.config = MatchConfig {
+            spin_strength,
+            ..MatchConfig::default()
+        };
+        state.left_paddle.y = COURT_HEIGHT / 2.0;
+        state.balls[0].pos = Vec2 {
+            x: PADDLE_INSET + BALL_RADIUS + 0.01,
+            y: COURT_HEIGHT / 2.0,
+        };
+        state.balls[0].vel = Vec2 {
+            x: -BALL_SPEED,
+            y: 0.0,
+        };
+        tick(
+            &mut state,
+            Input {
+                up: true,
+                down: false,
+            },
+            Input::neutral(),
+        );
+        state.balls[0].spin
+    }
+
+    #[test]
+    fn a_moving_paddle_curls_the_ball_at_contact() {
+        // The swipe's displacement is the spin's source: a full-speed swipe
+        // imparts SPIN_IMPULSE per unit of displacement, scaled by the knob.
+        let swipe = PADDLE_SPEED / f64::from(TICK_RATE);
+        let base = SPIN_IMPULSE * swipe;
+        assert!(near(swiped_spin(1.0), base), "the swipe curls the ball");
+        assert!(
+            near(swiped_spin(0.5), base / 2.0),
+            "the knob scales the impart"
+        );
+    }
+
+    #[test]
+    fn a_still_paddle_imparts_no_spin() {
+        // Neutral input: the paddle does not move, so it spins nothing.
+        let mut state = playing();
+        state.left_paddle.y = COURT_HEIGHT / 2.0;
+        state.balls[0].pos = Vec2 {
+            x: PADDLE_INSET + BALL_RADIUS + 0.01,
+            y: COURT_HEIGHT / 2.0,
+        };
+        state.balls[0].vel = Vec2 {
+            x: -BALL_SPEED,
+            y: 0.0,
+        };
+        tick(&mut state, Input::neutral(), Input::neutral());
+        assert_eq!(state.balls[0].spin, 0.0, "a still paddle imparts none");
+    }
+
+    #[test]
+    fn a_zero_knob_never_curls() {
+        // The knob at zero: even a full-speed swipe spins nothing.
+        let swipe = PADDLE_SPEED / f64::from(TICK_RATE);
+        let impart = SPIN_IMPULSE * swipe;
+        assert!(impart > 0.0, "the sanity of the measurement");
+        assert_eq!(swiped_spin(0.0), 0.0, "no knob, no curl");
+    }
+
+    #[test]
+    fn the_curl_rotates_the_heading_and_keeps_the_speed() {
+        let mut ball = ball_at(16.0, 9.0, 16.0, 0.0);
+        ball.spin = 0.8;
+        let before = ball.vel.x.hypot(ball.vel.y);
+        curl_step(&mut ball);
+        let after = ball.vel.x.hypot(ball.vel.y);
+        // The rotation preserves the speed exactly — it turns the heading,
+        // it never accelerates — so the speed-cap logic stays valid.
+        assert!(near(after, before), "the rotation keeps the speed");
+        // A positive spin rotates the heading counter-clockwise: the ball's
+        // sideways velocity rises.
+        assert!(ball.vel.y > 0.0, "positive spin rotates counter-clockwise");
+        assert!(ball.vel.x < 16.0, "the heading turned off the x-axis");
+        assert!(
+            near(ball.spin, 0.8 * SPIN_DECAY),
+            "the spin decayed with the curl"
+        );
+    }
+
+    #[test]
+    fn the_spin_decays_to_zero() {
+        let mut ball = ball_at(16.0, 9.0, 16.0, 0.0);
+        ball.spin = 0.5;
+        for _ in 0..1000 {
+            curl_step(&mut ball);
+            assert!(
+                ball.spin.abs() <= 0.5 + 1e-12,
+                "the spin never grows in flight"
+            );
+        }
+        assert_eq!(
+            ball.spin, 0.0,
+            "the spin decays below the epsilon and is dropped"
+        );
+    }
+
+    #[test]
+    fn the_spin_persists_through_a_wall_bounce() {
+        // The bounce reflects the velocity; the spin is untouched by it.
+        let mut ball = ball_at(16.0, COURT_HEIGHT - BALL_RADIUS + 0.01, 12.0, BALL_SPEED);
+        ball.spin = 0.7;
+        bounce_walls(&mut ball);
+        assert!(ball.vel.y < 0.0, "the wall reflected the ball");
+        assert_eq!(ball.spin, 0.7, "the bounce leaves the spin alone");
+    }
+
+    #[test]
+    fn opposite_swipes_cancel_and_the_ceiling_holds() {
+        let mut left = centred_paddle();
+        let mut right = centred_paddle();
+        let mut ball = ball_at(PADDLE_INSET + BALL_RADIUS, COURT_HEIGHT / 2.0, -16.0, 0.0);
+        let config = MatchConfig::default();
+        let swipe = PADDLE_SPEED / f64::from(TICK_RATE);
+        // Each strike re-approaches the paddle: the spin accumulates across
+        // strikes, cancels across opposite swipes, and the fixed ceiling
+        // holds whatever the swipes do.
+        let mut strike = |ball: &mut Ball, dy: f64| {
+            ball.vel = Vec2 {
+                x: -BALL_SPEED,
+                y: 0.0,
+            };
+            bounce_paddles(&mut left, &mut right, ball, &config, dy, 0.0);
+        };
+        strike(&mut ball, swipe);
+        assert!(
+            near(ball.spin, SPIN_IMPULSE * swipe),
+            "an upward swipe curls it"
+        );
+        strike(&mut ball, -swipe);
+        assert_eq!(ball.spin, 0.0, "the opposite swipe cancelled it");
+        for _ in 0..8 {
+            strike(&mut ball, swipe);
+        }
+        assert!(near(ball.spin, MAX_SPIN), "the fixed ceiling holds");
+    }
+
+    #[test]
+    fn a_point_clears_the_spin() {
+        // The spinning ball exits: the fresh ball at centre starts unspun.
+        let mut state = playing();
+        state.balls[0].pos = Vec2 { x: -0.1, y: 1.0 };
+        state.balls[0].vel = Vec2 {
+            x: -BALL_SPEED,
+            y: 0.0,
+        };
+        state.balls[0].spin = 1.2;
+        tick(&mut state, Input::neutral(), Input::neutral());
+        assert_eq!(state.score.right, 1, "the point is scored");
+        assert_eq!(state.balls[0].spin, 0.0, "the fresh ball is unspun");
+    }
+
+    #[test]
+    fn the_speed_ceiling_holds_with_spin() {
+        // The curl rotates the velocity without changing its speed, so a
+        // ball at the ceiling stays at the ceiling.
+        let mut state = playing();
+        state.balls[0].pos = Vec2 { x: 16.0, y: 9.0 };
+        state.balls[0].vel = Vec2 {
+            x: MAX_BALL_SPEED,
+            y: 0.0,
+        };
+        state.balls[0].spin = 0.9;
+        tick(&mut state, Input::neutral(), Input::neutral());
+        let speed = state.balls[0].vel.x.hypot(state.balls[0].vel.y);
+        assert!(speed <= MAX_BALL_SPEED + 1e-9, "the ceiling holds");
+        assert!(near(speed, MAX_BALL_SPEED), "the curl kept the speed");
+    }
+
+    #[test]
+    fn the_spin_knob_folds_into_its_bounds() {
+        let fold = |spin_strength: f64| {
+            MatchConfig {
+                spin_strength,
+                ..MatchConfig::default()
+            }
+            .sanitized()
+            .spin_strength
+        };
+        assert_eq!(fold(-3.0), 0.0, "a negative knob folds to no curl");
+        assert_eq!(fold(99.0), 2.0, "a huge knob folds to the ceiling");
+        assert_eq!(fold(1.4), 1.4, "a sane knob passes through");
+    }
+
+    #[test]
+    fn a_config_without_a_spin_strength_parses_as_the_base_feel() {
+        // The wire keeps pre-spin configs parseable: a config serialised
+        // before the knob existed reads back at the base feel.
+        let mut value = serde_json::to_value(MatchConfig::default()).expect("serialize");
+        value
+            .as_object_mut()
+            .expect("an object")
+            .remove("spin_strength");
+        let back: MatchConfig = serde_json::from_value(value).expect("deserialize");
+        assert_eq!(back.spin_strength, SPIN_STRENGTH_DEFAULT);
+    }
+
+    #[test]
+    fn a_snapshot_without_a_spin_parses_as_an_ordinary_ball() {
+        // The wire keeps pre-spin snapshots parseable: a ball serialised
+        // before the spin field existed reads back as an ordinary, unspun
+        // ball — the client's reconcile keeps re-anchoring instead of
+        // silently dropping it.
+        let state = GameState::new();
+        let mut value = serde_json::to_value(&state).expect("serialize");
+        value
+            .pointer_mut("/balls/0")
+            .and_then(|ball| ball.as_object_mut())
+            .expect("a ball")
+            .remove("spin");
+        let back: GameState = serde_json::from_value(value).expect("deserialize");
+        assert_eq!(back.balls[0].spin, 0.0);
     }
 }

@@ -75,6 +75,7 @@ fn state_json_matches_the_server_snapshot_shape() {
     assert!(value["balls"][0]["pos"].is_object());
     assert!(value["balls"][0]["vel"].is_object());
     assert!(value["balls"][0]["toxic_ticks"].is_number());
+    assert!(value["balls"][0]["spin"].is_number());
     assert!(value["bricks"].is_array());
     assert!(value["left_paddle"]["y"].is_number());
     assert!(value["left_paddle"]["height"].is_number());
@@ -102,6 +103,7 @@ fn with_config_plays_the_match_by_the_clients_rules() {
         "power_up_lifetime_ticks": 720,
         "effect_ticks": 480,
         "toxic_lifetime_ticks": 600,
+        "spin_strength": 1.0,
     });
     let game = Game::with_config(&config.to_string(), 7).expect("a valid config");
     let value = parse(&game.state_json());

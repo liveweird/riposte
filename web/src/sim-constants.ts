@@ -22,3 +22,4 @@ export const MAX_POWER_UPS = 2;
 export const POWERUP_LIFETIME_TICKS = 720;
 export const EFFECT_TICKS = 480;
 export const TOXIC_LIFETIME_TICKS = 600;
+export const SPIN_STRENGTH_DEFAULT = 1;

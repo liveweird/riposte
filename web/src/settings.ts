@@ -8,6 +8,7 @@ import {
   SPAWN_MAX_TICKS,
   SPAWN_MIN_TICKS,
   SPEED_INCREMENT,
+  SPIN_STRENGTH_DEFAULT,
   TICK_RATE,
   TOXIC_LIFETIME_TICKS,
   WINNING_SCORE,
@@ -40,6 +41,8 @@ export interface Settings {
   effect_seconds: number;
   /** The most power-ups on the court at once. */
   max_power_ups: number;
+  /** How hard a moving paddle spins the ball (ADR 0019). */
+  spin_strength: number;
 }
 
 /** The defaults: the rules the game has always played with, straight from
@@ -51,6 +54,7 @@ export const DEFAULT_SETTINGS: Settings = {
   frequency: "normal",
   effect_seconds: EFFECT_TICKS / TICK_RATE,
   max_power_ups: MAX_POWER_UPS,
+  spin_strength: SPIN_STRENGTH_DEFAULT,
 };
 
 /** The localStorage key holding the settings. */
@@ -77,6 +81,7 @@ export function toConfig(settings: Settings): MatchConfig {
     power_up_lifetime_ticks: POWERUP_LIFETIME_TICKS,
     effect_ticks: Math.max(1, Math.round(settings.effect_seconds * TICK_RATE)),
     toxic_lifetime_ticks: TOXIC_LIFETIME_TICKS,
+    spin_strength: clamp(settings.spin_strength, 0, 2),
   };
 }
 

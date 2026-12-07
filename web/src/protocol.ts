@@ -49,6 +49,13 @@ export type Ball = {
    * Remaining life of a toxic ball; `0` means the ball is ordinary.
    */
   toxic_ticks: number;
+  /**
+   * The ball's spin: a signed scalar. Positive rotates its heading
+   * counter-clockwise in flight; a moving paddle imparts it at contact and it
+   * decays over time (ADR 0019). `serde(default)` keeps pre-spin snapshots
+   * parseable: a missing field means an ordinary, unspun ball.
+   */
+  spin: number;
 };
 
 export type Brick = {
@@ -125,6 +132,13 @@ export type MatchConfig = {
    * A toxic ball lives this many ticks.
    */
   toxic_lifetime_ticks: number;
+  /**
+   * How hard a moving paddle spins the ball: a multiplier on the spin
+   * imparted at contact. `0` is no curl, `1` the base feel, above it more
+   * (ADR 0019). `serde(default)` keeps pre-spin configs parseable, folding a
+   * config that names no spin to the base feel.
+   */
+  spin_strength: number;
 };
 
 export type MatchStatus = "Waiting" | "Playing" | "Finished";

@@ -9,6 +9,7 @@ import {
   SPAWN_MAX_TICKS,
   SPAWN_MIN_TICKS,
   SPEED_INCREMENT,
+  SPIN_STRENGTH_DEFAULT,
   TOXIC_LIFETIME_TICKS,
   WINNING_SCORE,
 } from "./constants";
@@ -28,6 +29,7 @@ describe("toConfig", () => {
     expect(config.power_up_lifetime_ticks).toBe(POWERUP_LIFETIME_TICKS);
     expect(config.effect_ticks).toBe(EFFECT_TICKS);
     expect(config.toxic_lifetime_ticks).toBe(TOXIC_LIFETIME_TICKS);
+    expect(config.spin_strength).toBe(SPIN_STRENGTH_DEFAULT);
   });
 
   it("scales the spawn window with the drop frequency", () => {
@@ -48,12 +50,14 @@ describe("toConfig", () => {
       frequency: "normal",
       effect_seconds: 0,
       max_power_ups: 0,
+      spin_strength: 9,
     });
     expect(config.winning_score).toBe(1);
     expect(config.ball_speed).toBe(100);
     expect(config.speed_increment).toBe(0);
     expect(config.effect_ticks).toBe(1);
     expect(config.max_power_ups).toBe(1);
+    expect(config.spin_strength).toBe(2);
   });
 
   it("survives a hand-edited frequency", () => {

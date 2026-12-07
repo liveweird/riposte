@@ -8,7 +8,7 @@ use riposte_core::sim::{
     BALL_RADIUS, BALL_SPEED, COURT_HEIGHT, COURT_WIDTH, EFFECT_TICKS, MAGNET_RANGE, MAX_BALL_SPEED,
     MAX_POWER_UPS, PADDLE_HEIGHT, PADDLE_INSET, PADDLE_POWERUP_DRIFT_SPEED, POWERUP_LIFETIME_TICKS,
     POWERUP_RADIUS, SERVE_DELAY_TICKS, SPAWN_MAX_TICKS, SPAWN_MIN_TICKS, SPEED_INCREMENT,
-    TICK_RATE, TOXIC_LIFETIME_TICKS, WALL_BEHIND, WINNING_SCORE,
+    SPIN_STRENGTH_DEFAULT, TICK_RATE, TOXIC_LIFETIME_TICKS, WALL_BEHIND, WINNING_SCORE,
 };
 
 /// Written above the generated values so the file never looks hand-maintained.
@@ -49,6 +49,9 @@ fn main() {
         ("POWERUP_LIFETIME_TICKS", POWERUP_LIFETIME_TICKS.to_string()),
         ("EFFECT_TICKS", EFFECT_TICKS.to_string()),
         ("TOXIC_LIFETIME_TICKS", TOXIC_LIFETIME_TICKS.to_string()),
+        // The base feel of the spin knob (ADR 0019): the client's Settings
+        // panel derives its default from this, never from a hand-kept mirror.
+        ("SPIN_STRENGTH_DEFAULT", SPIN_STRENGTH_DEFAULT.to_string()),
     ] {
         out.push_str(&format!("export const {name} = {value};\n"));
     }

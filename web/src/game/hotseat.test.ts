@@ -25,7 +25,7 @@ const { calls, FakeGame, setFinished } = vi.hoisted(() => {
       return JSON.stringify({
         tick: calls.ticked.length,
         status: finished ? "Finished" : "Playing",
-        balls: [{ pos: { x: 16, y: 9 }, vel: { x: 16, y: 0 }, toxic_ticks: 0 }],
+        balls: [{ pos: { x: 16, y: 9 }, vel: { x: 16, y: 0 }, toxic_ticks: 0, spin: 0 }],
         bricks: [],
         left_paddle: { y: 9, height: 4, effects: [] },
         right_paddle: { y: 9, height: 4, effects: [] },

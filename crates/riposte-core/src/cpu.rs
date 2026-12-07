@@ -8,8 +8,8 @@
 
 use crate::input::Input;
 use crate::sim::{
-    BALL_RADIUS, COURT_HEIGHT, COURT_WIDTH, PADDLE_INSET, PADDLE_POWERUP_DRIFT_SPEED,
-    POWERUP_RADIUS,
+    COURT_HEIGHT, COURT_WIDTH, PADDLE_INSET, PADDLE_POWERUP_DRIFT_SPEED, POWERUP_RADIUS, TICK_RATE,
+    bounce_walls, curl_step,
 };
 use crate::state::{Ball, GameState, PowerUp};
 use serde::{Deserialize, Serialize};
@@ -293,32 +293,39 @@ fn steer(paddle_y: f64, target: f64) -> Input {
     }
 }
 
-/// The ball's `y` where it will cross the CPU's paddle plane, reflecting off
-/// the top and bottom walls.
-///
-/// The ball's centre is confined to `[BALL_RADIUS, COURT_HEIGHT -
-/// BALL_RADIUS]`, so its `y` traces a triangle wave: fold the straight-line
-/// prediction into that band with the wave's period.
+/// The most ticks the intercept's forward integration runs: long enough to
+/// reach the far plane at any sane speed, bounded so a pathological state
+/// can never spin the CPU into an unbounded loop.
+const PREDICT_TICKS: u32 = 600;
+
+/// The ball's `y` where it will cross the CPU's paddle plane, forward-
+/// integrating the sim's own flight math — the curl and the wall reflection
+/// tick by tick — so the prediction models the curve the ball actually flies
+/// (ADR 0019). Bricks, magnets, and paddles are ignored: the CPU re-aims
+/// every `reaction_ticks`, so any deviation self-corrects.
 fn intercept_y(ball: &Ball) -> f64 {
     let plane = COURT_WIDTH - PADDLE_INSET;
-    let vx = ball.vel.x;
-    if vx <= 0.0 {
+    if ball.vel.x <= 0.0 {
         // Not travelling toward the CPU's plane; the caller recentres anyway.
         return ball.pos.y;
     }
-    let seconds = (plane - ball.pos.x) / vx;
-    let span = COURT_HEIGHT - 2.0 * BALL_RADIUS;
-    let mut folded = (ball.pos.y + ball.vel.y * seconds - BALL_RADIUS).rem_euclid(2.0 * span);
-    if folded > span {
-        folded = 2.0 * span - folded;
+    let mut flight = *ball;
+    for _ in 0..PREDICT_TICKS {
+        curl_step(&mut flight);
+        flight.pos.x += flight.vel.x / f64::from(TICK_RATE);
+        flight.pos.y += flight.vel.y / f64::from(TICK_RATE);
+        bounce_walls(&mut flight);
+        if flight.pos.x >= plane {
+            return flight.pos.y;
+        }
     }
-    folded + BALL_RADIUS
+    flight.pos.y
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::sim::{PADDLE_HEIGHT, POWERUP_LIFETIME_TICKS, tick};
+    use crate::sim::{BALL_RADIUS, PADDLE_HEIGHT, POWERUP_LIFETIME_TICKS, tick};
     use crate::state::{MatchStatus, PowerUpKind, Vec2};
 
     fn playing() -> GameState {
@@ -424,6 +431,83 @@ mod tests {
             "the prediction stays inside the court"
         );
         assert!(y < 17.0, "the fold brought the prediction back down");
+    }
+
+    #[test]
+    fn the_intercept_matches_where_the_curled_ball_actually_lands() {
+        // The regression test that locks the CPU decision (ADR 0019): the
+        // prediction models the curl, so it meets the ball exactly where
+        // the ball actually crosses the plane — not where a straight line
+        // would have it.
+        let mut state = playing();
+        // A clean court: the prediction models the curl and the wall
+        // reflection only, so the bricks stand aside for the measurement.
+        state.bricks.clear();
+        state.balls[0].pos = Vec2 { x: 4.0, y: 9.0 };
+        state.balls[0].vel = Vec2 { x: 16.0, y: 0.0 };
+        state.balls[0].spin = 0.9;
+        let predicted = intercept_y(&state.balls[0]);
+        // A level shot: the straight-line prediction would stay at 9. The
+        // curve is what the new intercept models.
+        assert!(
+            (predicted - 9.0).abs() > 1.0,
+            "the curl bends the aim off the straight line"
+        );
+        // Park the paddle out of the way: the ball must cross the plane.
+        state.right_paddle.y = 2.0;
+        let plane = COURT_WIDTH - PADDLE_INSET;
+        let mut actual = None;
+        for _ in 0..300 {
+            tick(&mut state, Input::neutral(), Input::neutral());
+            if state.balls[0].pos.x >= plane {
+                actual = Some(state.balls[0].pos.y);
+                break;
+            }
+        }
+        let actual = actual.expect("the ball crosses the plane");
+        assert!(
+            (actual - predicted).abs() < 1e-9,
+            "the prediction meets the ball where it actually crosses: {actual} vs {predicted}"
+        );
+    }
+
+    #[test]
+    fn the_cpu_meets_the_curve_that_a_straight_aim_would_miss() {
+        // The same shot twice (ADR 0019): a spinning ball from the left.
+        // The curve-aware CPU meets it and returns it; a paddle parked at
+        // the straight-line intercept — where an unspun ball would arrive —
+        // is beaten by the curve.
+        let shot = |with_cpu: bool| {
+            let mut state = playing();
+            state.bricks.clear();
+            state.balls[0].pos = Vec2 { x: 4.0, y: 9.0 };
+            state.balls[0].vel = Vec2 { x: 16.0, y: 0.0 };
+            state.balls[0].spin = 0.9;
+            if with_cpu {
+                let mut policy = Cpu::new(Difficulty::Hard, 42);
+                for _ in 0..300 {
+                    let input = policy.input(&state);
+                    tick(&mut state, Input::neutral(), input);
+                    if state.balls[0].vel.x < 0.0 {
+                        return true; // the CPU returned the curve
+                    }
+                }
+                false
+            } else {
+                // A spin-ignoring defence: the paddle parks at the
+                // straight-line intercept and never moves.
+                state.right_paddle.y = 9.0;
+                for _ in 0..300 {
+                    tick(&mut state, Input::neutral(), Input::neutral());
+                    if state.score.left > 0 {
+                        return false; // the curve beat the straight aim
+                    }
+                }
+                state.score.left > 0
+            }
+        };
+        assert!(shot(true), "the curve-aware CPU returns the curled ball");
+        assert!(!shot(false), "a straight-line aim is beaten by the curve");
     }
 
     #[test]

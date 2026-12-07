@@ -92,6 +92,7 @@ function readPanel(): Settings {
     frequency: control<HTMLSelectElement>("#set-frequency").value as Frequency,
     effect_seconds: Number(control<HTMLInputElement>("#set-effect-seconds").value),
     max_power_ups: Number(control<HTMLInputElement>("#set-max-power-ups").value),
+    spin_strength: Number(control<HTMLInputElement>("#set-spin-strength").value),
   };
 }
 
@@ -103,6 +104,7 @@ function writePanel(settings: Settings): void {
   control<HTMLSelectElement>("#set-frequency").value = settings.frequency;
   control<HTMLInputElement>("#set-effect-seconds").value = String(settings.effect_seconds);
   control<HTMLInputElement>("#set-max-power-ups").value = String(settings.max_power_ups);
+  control<HTMLInputElement>("#set-spin-strength").value = String(settings.spin_strength);
   updateOutputs();
 }
 
@@ -114,6 +116,8 @@ function updateOutputs(): void {
     `+${control<HTMLInputElement>("#set-speed-increment").value} per hit`;
   control<HTMLOutputElement>("#out-effect-seconds").textContent =
     `${control<HTMLInputElement>("#set-effect-seconds").value} s`;
+  control<HTMLOutputElement>("#out-spin-strength").textContent =
+    `×${control<HTMLInputElement>("#set-spin-strength").value}`;
 }
 
 writePanel(settings);

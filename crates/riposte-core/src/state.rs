@@ -3,6 +3,7 @@
 //! These are plain, serializable data — the same shapes travel over the wire and
 //! into WebAssembly. All behaviour lives in [`crate::sim`].
 
+use crate::sim::SPIN_STRENGTH_DEFAULT;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -17,13 +18,21 @@ pub struct Vec2 {
 ///
 /// `toxic_ticks` counts a cursed ball's life down: `0` is an ordinary ball,
 /// while a positive value marks a toxic ball — it curses whoever strikes it and
-/// expires when the count reaches zero (ADR 0013).
+/// expires when the count reaches zero (ADR 0013). `spin` is the ball's curl:
+/// a signed scalar a moving paddle imparts at contact, which rotates the
+/// ball's heading in flight and decays over time (ADR 0019).
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, TS)]
 pub struct Ball {
     pub pos: Vec2,
     pub vel: Vec2,
     /// Remaining life of a toxic ball; `0` means the ball is ordinary.
     pub toxic_ticks: u32,
+    /// The ball's spin: a signed scalar. Positive rotates its heading
+    /// counter-clockwise in flight; a moving paddle imparts it at contact and it
+    /// decays over time (ADR 0019). `serde(default)` keeps pre-spin snapshots
+    /// parseable: a missing field means an ordinary, unspun ball.
+    #[serde(default)]
+    pub spin: f64,
 }
 
 /// A brick in the court's central section (ADR 0018): an axis-aligned block
@@ -135,6 +144,20 @@ pub struct MatchConfig {
     pub effect_ticks: u32,
     /// A toxic ball lives this many ticks.
     pub toxic_lifetime_ticks: u32,
+    /// How hard a moving paddle spins the ball: a multiplier on the spin
+    /// imparted at contact. `0` is no curl, `1` the base feel, above it more
+    /// (ADR 0019). `serde(default)` keeps pre-spin configs parseable, folding a
+    /// config that names no spin to the base feel.
+    #[serde(default = "spin_strength_default")]
+    pub spin_strength: f64,
+}
+
+/// The wire default for a config that names no spin strength: the base feel
+/// (ADR 0019). This is the first MatchConfig field to carry a wire default —
+/// the earlier knobs folded to their constants only through the config's own
+/// `Default`.
+fn spin_strength_default() -> f64 {
+    SPIN_STRENGTH_DEFAULT
 }
 
 /// Whether play is live or the match has ended.

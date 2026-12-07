@@ -120,6 +120,7 @@ const DEFAULT_CONFIG = {
   power_up_lifetime_ticks: 720,
   effect_ticks: 480,
   toxic_lifetime_ticks: 600,
+  spin_strength: 1,
 };
 
 async function main() {
@@ -148,6 +149,10 @@ async function main() {
       typeof snapshot.state.spawn_ticks === "number" &&
       typeof snapshot.state.spawn_rng === "number",
     "snapshot carries the milestone-6 state shape",
+  );
+  check(
+    typeof snapshot.state.balls[0].spin === "number",
+    "snapshot carries the milestone-12 ball spin",
   );
   send(alice, { type: "ping", t: 42 });
   const pong = await nextMessage(alice, (m) => m.type === "pong", "pong");

@@ -182,3 +182,7 @@ the core to fixed-point integers — the public contract and API stay the same.
   in the centre, the ball bounces off them and breaks them down, and the wall
   the rally leaves erodes for the match
   ([ADR 0018](./adr/0018-bricks.md)).
+- **12 — spin:** done — the paddle curls the ball: a moving paddle imparts
+  signed spin at contact, a spinning ball bends in flight with its speed
+  untouched, and the CPU's prediction forward-integrates the curve
+  ([ADR 0019](./adr/0019-spin.md)).

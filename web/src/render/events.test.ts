@@ -6,24 +6,36 @@ import { matchState } from "./fixture";
 describe("deriveEvents", () => {
   it("reports a left paddle hit when horizontal travel reverses", () => {
     const events = deriveEvents(
-      matchState({ balls: [{ pos: { x: 1.4, y: 9 }, vel: { x: -16, y: 4 }, toxic_ticks: 0 }] }),
-      matchState({ balls: [{ pos: { x: 1.4, y: 9 }, vel: { x: 15, y: -6 }, toxic_ticks: 0 }] }),
+      matchState({
+        balls: [{ pos: { x: 1.4, y: 9 }, vel: { x: -16, y: 4 }, toxic_ticks: 0, spin: 0 }],
+      }),
+      matchState({
+        balls: [{ pos: { x: 1.4, y: 9 }, vel: { x: 15, y: -6 }, toxic_ticks: 0, spin: 0 }],
+      }),
     );
     expect(events).toEqual([{ kind: "paddle-hit", side: "left", at: { x: 1.4, y: 9 } }]);
   });
 
   it("reports a right paddle hit", () => {
     const events = deriveEvents(
-      matchState({ balls: [{ pos: { x: 30.6, y: 9 }, vel: { x: 16, y: -4 }, toxic_ticks: 0 }] }),
-      matchState({ balls: [{ pos: { x: 30.6, y: 9 }, vel: { x: -15, y: 6 }, toxic_ticks: 0 }] }),
+      matchState({
+        balls: [{ pos: { x: 30.6, y: 9 }, vel: { x: 16, y: -4 }, toxic_ticks: 0, spin: 0 }],
+      }),
+      matchState({
+        balls: [{ pos: { x: 30.6, y: 9 }, vel: { x: -15, y: 6 }, toxic_ticks: 0, spin: 0 }],
+      }),
     );
     expect(events).toEqual([{ kind: "paddle-hit", side: "right", at: { x: 30.6, y: 9 } }]);
   });
 
   it("reports a wall bounce when only vertical travel reverses", () => {
     const events = deriveEvents(
-      matchState({ balls: [{ pos: { x: 16, y: 0.4 }, vel: { x: 16, y: 8 }, toxic_ticks: 0 }] }),
-      matchState({ balls: [{ pos: { x: 16, y: 0.4 }, vel: { x: 16, y: -8 }, toxic_ticks: 0 }] }),
+      matchState({
+        balls: [{ pos: { x: 16, y: 0.4 }, vel: { x: 16, y: 8 }, toxic_ticks: 0, spin: 0 }],
+      }),
+      matchState({
+        balls: [{ pos: { x: 16, y: 0.4 }, vel: { x: 16, y: -8 }, toxic_ticks: 0, spin: 0 }],
+      }),
     );
     expect(events).toEqual([{ kind: "wall-bounce", at: { x: 16, y: 0.4 } }]);
   });
@@ -32,8 +44,12 @@ describe("deriveEvents", () => {
     // A rebound rewrites the whole velocity, so the y flip is part of the hit,
     // not a separate wall bounce.
     const events = deriveEvents(
-      matchState({ balls: [{ pos: { x: 1.4, y: 9 }, vel: { x: -16, y: -8 }, toxic_ticks: 0 }] }),
-      matchState({ balls: [{ pos: { x: 1.4, y: 9 }, vel: { x: 15, y: 8 }, toxic_ticks: 0 }] }),
+      matchState({
+        balls: [{ pos: { x: 1.4, y: 9 }, vel: { x: -16, y: -8 }, toxic_ticks: 0, spin: 0 }],
+      }),
+      matchState({
+        balls: [{ pos: { x: 1.4, y: 9 }, vel: { x: 15, y: 8 }, toxic_ticks: 0, spin: 0 }],
+      }),
     );
     expect(events).toHaveLength(1);
     expect(events[0].kind).toBe("paddle-hit");
@@ -42,11 +58,11 @@ describe("deriveEvents", () => {
   it("reports the serve when the ball leaves rest", () => {
     const events = deriveEvents(
       matchState({
-        balls: [{ pos: { x: 16, y: 9 }, vel: { x: 0, y: 0 }, toxic_ticks: 0 }],
+        balls: [{ pos: { x: 16, y: 9 }, vel: { x: 0, y: 0 }, toxic_ticks: 0, spin: 0 }],
         serve_ticks: 10,
       }),
       matchState({
-        balls: [{ pos: { x: 16, y: 9 }, vel: { x: 16, y: 0 }, toxic_ticks: 0 }],
+        balls: [{ pos: { x: 16, y: 9 }, vel: { x: 16, y: 0 }, toxic_ticks: 0, spin: 0 }],
         serve_ticks: 0,
       }),
     );
@@ -57,11 +73,11 @@ describe("deriveEvents", () => {
   it("reports a point for the scoring side, at the edge the ball left", () => {
     const events = deriveEvents(
       matchState({
-        balls: [{ pos: { x: -0.1, y: 3 }, vel: { x: -16, y: 0 }, toxic_ticks: 0 }],
+        balls: [{ pos: { x: -0.1, y: 3 }, vel: { x: -16, y: 0 }, toxic_ticks: 0, spin: 0 }],
         score: { left: 0, right: 0 },
       }),
       matchState({
-        balls: [{ pos: { x: 16, y: 9 }, vel: { x: 0, y: 0 }, toxic_ticks: 0 }],
+        balls: [{ pos: { x: 16, y: 9 }, vel: { x: 0, y: 0 }, toxic_ticks: 0, spin: 0 }],
         score: { left: 1, right: 0 },
       }),
     );
@@ -72,11 +88,11 @@ describe("deriveEvents", () => {
   it("reports a conceded point at the left edge", () => {
     const events = deriveEvents(
       matchState({
-        balls: [{ pos: { x: 32.1, y: 5 }, vel: { x: 16, y: 0 }, toxic_ticks: 0 }],
+        balls: [{ pos: { x: 32.1, y: 5 }, vel: { x: 16, y: 0 }, toxic_ticks: 0, spin: 0 }],
         score: { left: 0, right: 0 },
       }),
       matchState({
-        balls: [{ pos: { x: 16, y: 9 }, vel: { x: 0, y: 0 }, toxic_ticks: 0 }],
+        balls: [{ pos: { x: 16, y: 9 }, vel: { x: 0, y: 0 }, toxic_ticks: 0, spin: 0 }],
         score: { left: 0, right: 1 },
       }),
     );
@@ -91,9 +107,11 @@ describe("deriveEvents", () => {
     // The point's velocity reset overwrites the bounce's signature — a
     // documented limitation; the score burst covers the moment.
     const events = deriveEvents(
-      matchState({ balls: [{ pos: { x: -0.2, y: 0.5 }, vel: { x: -16, y: -8 }, toxic_ticks: 0 }] }),
       matchState({
-        balls: [{ pos: { x: 16, y: 9 }, vel: { x: 0, y: 0 }, toxic_ticks: 0 }],
+        balls: [{ pos: { x: -0.2, y: 0.5 }, vel: { x: -16, y: -8 }, toxic_ticks: 0, spin: 0 }],
+      }),
+      matchState({
+        balls: [{ pos: { x: 16, y: 9 }, vel: { x: 0, y: 0 }, toxic_ticks: 0, spin: 0 }],
         score: { left: 1, right: 0 },
       }),
     );
@@ -106,14 +124,14 @@ describe("deriveEvents", () => {
     const events = deriveEvents(
       matchState({
         balls: [
-          { pos: { x: 1.4, y: 9 }, vel: { x: -16, y: 0 }, toxic_ticks: 0 },
-          { pos: { x: 30.6, y: 5 }, vel: { x: 16, y: 0 }, toxic_ticks: 0 },
+          { pos: { x: 1.4, y: 9 }, vel: { x: -16, y: 0 }, toxic_ticks: 0, spin: 0 },
+          { pos: { x: 30.6, y: 5 }, vel: { x: 16, y: 0 }, toxic_ticks: 0, spin: 0 },
         ],
       }),
       matchState({
         balls: [
-          { pos: { x: 1.4, y: 9 }, vel: { x: 15, y: 0 }, toxic_ticks: 0 },
-          { pos: { x: 30.6, y: 5 }, vel: { x: -15, y: 0 }, toxic_ticks: 0 },
+          { pos: { x: 1.4, y: 9 }, vel: { x: 15, y: 0 }, toxic_ticks: 0, spin: 0 },
+          { pos: { x: 30.6, y: 5 }, vel: { x: -15, y: 0 }, toxic_ticks: 0, spin: 0 },
         ],
       }),
     );
@@ -131,13 +149,13 @@ describe("deriveEvents", () => {
     const events = deriveEvents(
       matchState({
         tick: 100,
-        balls: [{ pos: { x: 20, y: 9 }, vel: { x: 16, y: 0 }, toxic_ticks: 0 }],
+        balls: [{ pos: { x: 20, y: 9 }, vel: { x: 16, y: 0 }, toxic_ticks: 0, spin: 0 }],
       }),
       matchState({
         tick: 101,
         balls: [
-          { pos: { x: 20.6, y: 9 }, vel: { x: 16, y: 0 }, toxic_ticks: 0 },
-          { pos: { x: 16, y: 9 }, vel: { x: -16, y: 0 }, toxic_ticks: 600 },
+          { pos: { x: 20.6, y: 9 }, vel: { x: 16, y: 0 }, toxic_ticks: 0, spin: 0 },
+          { pos: { x: 16, y: 9 }, vel: { x: -16, y: 0 }, toxic_ticks: 600, spin: 0 },
         ],
       }),
     );
@@ -149,11 +167,11 @@ describe("deriveEvents", () => {
     // scales with the tick gap, so the rebound is still reported.
     const before = matchState({
       tick: 100,
-      balls: [{ pos: { x: 1.4, y: 9 }, vel: { x: -16, y: 0 }, toxic_ticks: 0 }],
+      balls: [{ pos: { x: 1.4, y: 9 }, vel: { x: -16, y: 0 }, toxic_ticks: 0, spin: 0 }],
     });
     const after = matchState({
       tick: 103,
-      balls: [{ pos: { x: 2.5, y: 9 }, vel: { x: 15, y: 0 }, toxic_ticks: 0 }],
+      balls: [{ pos: { x: 2.5, y: 9 }, vel: { x: 15, y: 0 }, toxic_ticks: 0, spin: 0 }],
     });
     const events = deriveEvents(before, after);
     expect(events).toEqual([{ kind: "paddle-hit", side: "left", at: { x: 2.5, y: 9 } }]);
@@ -165,13 +183,13 @@ describe("deriveEvents", () => {
     const events = deriveEvents(
       matchState({
         balls: [
-          { pos: { x: 10, y: 2 }, vel: { x: -16, y: 0 }, toxic_ticks: 0 },
-          { pos: { x: 31.9, y: 7 }, vel: { x: 16, y: 0 }, toxic_ticks: 0 },
+          { pos: { x: 10, y: 2 }, vel: { x: -16, y: 0 }, toxic_ticks: 0, spin: 0 },
+          { pos: { x: 31.9, y: 7 }, vel: { x: 16, y: 0 }, toxic_ticks: 0, spin: 0 },
         ],
         score: { left: 0, right: 0 },
       }),
       matchState({
-        balls: [{ pos: { x: 16, y: 9 }, vel: { x: 0, y: 0 }, toxic_ticks: 0 }],
+        balls: [{ pos: { x: 16, y: 9 }, vel: { x: 0, y: 0 }, toxic_ticks: 0, spin: 0 }],
         score: { left: 1, right: 0 },
       }),
     );

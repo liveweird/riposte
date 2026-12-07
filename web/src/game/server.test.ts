@@ -23,7 +23,7 @@ const { calls, FakeGame } = vi.hoisted(() => {
       return JSON.stringify({
         tick: calls.ticked.length,
         status: "Playing",
-        balls: [{ pos: { x: 16, y: 9 }, vel: { x: 16, y: 0 }, toxic_ticks: 0 }],
+        balls: [{ pos: { x: 16, y: 9 }, vel: { x: 16, y: 0 }, toxic_ticks: 0, spin: 0 }],
         bricks: [],
         left_paddle: { y: 9, height: 4, effects: [] },
         right_paddle: { y: 9, height: 4, effects: [] },
@@ -57,7 +57,7 @@ const DEFAULT_CONFIG: MatchConfig = toConfig(DEFAULT_SETTINGS);
 const snapshot = (): GameState => ({
   tick: 7,
   status: "Playing",
-  balls: [{ pos: { x: 16, y: 9 }, vel: { x: 16, y: 0 }, toxic_ticks: 0 }],
+  balls: [{ pos: { x: 16, y: 9 }, vel: { x: 16, y: 0 }, toxic_ticks: 0, spin: 0 }],
   bricks: [],
   left_paddle: { y: 9, height: 4, effects: [] },
   right_paddle: { y: 9, height: 4, effects: [] },
