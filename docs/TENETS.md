@@ -104,3 +104,4 @@ Current ADRs:
 - **0014** — Game configuration: the player sets the rules — the config rides the state, sanitised at the door.
 - **0015** — Room codes: online play becomes invitational — the server hosts rooms; a code is a handshake.
 - **0016** — Ball-ball collisions: balls bounce off each other — equal-mass elastic clashes; the curse stays with the paddle.
+- **0017** — Magnets: the paddle bends the rally — a field pulls or pushes the ball, the fields sum, the ceiling holds.

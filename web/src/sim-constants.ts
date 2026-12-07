@@ -10,6 +10,7 @@ export const BALL_RADIUS = 0.4;
 export const BALL_SPEED = 16;
 export const POWERUP_RADIUS = 0.6;
 export const WALL_BEHIND = 0.5;
+export const MAGNET_RANGE = 6;
 export const MAX_BALL_SPEED = 40;
 export const PADDLE_POWERUP_DRIFT_SPEED = 3;
 export const WINNING_SCORE = 11;

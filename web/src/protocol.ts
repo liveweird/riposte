@@ -12,7 +12,9 @@ export type PowerUpKind =
   | "paddle_slower"
   | "extra_ball"
   | "wall"
-  | "toxic_ball";
+  | "toxic_ball"
+  | "magnet_attract"
+  | "magnet_repel";
 
 export type ActiveEffect = {
   /**

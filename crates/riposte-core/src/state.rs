@@ -50,7 +50,7 @@ pub struct ActiveEffect {
     pub ticks: u32,
 }
 
-/// The eight power-ups of the court (ADR 0013).
+/// The power-ups of the court (ADR 0013, ADR 0017).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "snake_case")]
 pub enum PowerUpKind {
@@ -72,6 +72,12 @@ pub enum PowerUpKind {
     /// A cursed ball joins; striking it curses the striker. Springs off the
     /// ball; negative.
     ToxicBall,
+    /// A field pulls the ball toward the paddle. Springs off a paddle;
+    /// positive.
+    MagnetAttract,
+    /// A field pushes the ball away from the paddle. Springs off a paddle;
+    /// positive.
+    MagnetRepel,
 }
 
 /// A power-up waiting on the court.

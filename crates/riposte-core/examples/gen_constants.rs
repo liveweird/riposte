@@ -5,7 +5,7 @@
 //! `make contract`; CI fails if regenerating them changes the file.
 
 use riposte_core::sim::{
-    BALL_RADIUS, BALL_SPEED, COURT_HEIGHT, COURT_WIDTH, EFFECT_TICKS, MAX_BALL_SPEED,
+    BALL_RADIUS, BALL_SPEED, COURT_HEIGHT, COURT_WIDTH, EFFECT_TICKS, MAGNET_RANGE, MAX_BALL_SPEED,
     MAX_POWER_UPS, PADDLE_HEIGHT, PADDLE_INSET, PADDLE_POWERUP_DRIFT_SPEED, POWERUP_LIFETIME_TICKS,
     POWERUP_RADIUS, SERVE_DELAY_TICKS, SPAWN_MAX_TICKS, SPAWN_MIN_TICKS, SPEED_INCREMENT,
     TICK_RATE, TOXIC_LIFETIME_TICKS, WALL_BEHIND, WINNING_SCORE,
@@ -30,6 +30,9 @@ fn main() {
         ("BALL_SPEED", BALL_SPEED.to_string()),
         ("POWERUP_RADIUS", POWERUP_RADIUS.to_string()),
         ("WALL_BEHIND", WALL_BEHIND.to_string()),
+        // The magnet's reach: the renderer draws the field at this radius,
+        // so it travels with the other court constants (ADR 0017).
+        ("MAGNET_RANGE", MAGNET_RANGE.to_string()),
         ("MAX_BALL_SPEED", MAX_BALL_SPEED.to_string()),
         (
             "PADDLE_POWERUP_DRIFT_SPEED",

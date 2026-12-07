@@ -205,7 +205,7 @@ async function main() {
   check(served.state.balls[0].vel.x < 0, "the serve goes toward the player who conceded");
 
   // The spawn cadence: within ~9 seconds of live play a power-up appears,
-  // one of the eight kinds, sitting in the court and full-lived.
+  // one of the ten kinds, sitting in the court and full-lived.
   const spawned = await nextMessage(
     alice,
     (m) => isSnapshot(m) && m.state.power_ups.length > 0,
@@ -223,8 +223,10 @@ async function main() {
       "extra_ball",
       "wall",
       "toxic_ball",
+      "magnet_attract",
+      "magnet_repel",
     ].includes(powerUp.kind),
-    "the spawn is one of the eight kinds",
+    "the spawn is one of the ten kinds",
   );
   check(powerUp.ticks > 0, "the spawn starts full-lived");
 

@@ -174,3 +174,7 @@ the core to fixed-point integers — the public contract and API stay the same.
   passing through: equal-mass elastic clashes along the collision normal, the
   curse stays with the paddle, ghosts never clash
   ([ADR 0016](./adr/0016-ball-ball-collisions.md)).
+- **10 — magnets:** done — the court gains a force: a magnet pulls the ball
+  toward its paddle or pushes it away, the fields sum and the speed ceiling
+  holds, and the renderer draws the reach the simulation ticks
+  ([ADR 0017](./adr/0017-magnets.md)).

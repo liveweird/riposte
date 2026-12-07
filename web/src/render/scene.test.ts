@@ -249,6 +249,36 @@ describe("GameScene", () => {
     expect(scene.rightWall.visible).toBe(false);
   });
 
+  it("spreads the magnet field exactly while its paddle carries a magnet", () => {
+    const scene = new GameScene(ASPECT);
+    const attract = { kind: "magnet_attract" as const, ticks: 480 };
+    scene.sync(matchState(), new Effects());
+    expect(scene.leftMagnet.visible).toBe(false);
+    expect(scene.rightMagnet.visible).toBe(false);
+    scene.sync(
+      matchState({ left_paddle: { y: 9, height: PADDLE_HEIGHT, effects: [attract] } }),
+      new Effects(),
+    );
+    expect(scene.leftMagnet.visible).toBe(true);
+    expect(scene.rightMagnet.visible).toBe(false);
+  });
+
+  it("follows the paddle and colours the field by polarity", () => {
+    const scene = new GameScene(ASPECT);
+    const repel = { kind: "magnet_repel" as const, ticks: 480 };
+    scene.sync(
+      matchState({ right_paddle: { y: 14, height: PADDLE_HEIGHT, effects: [repel] } }),
+      new Effects(),
+    );
+    // The field centres on the paddle's plane and follows its height.
+    expect(scene.rightMagnet.position.x).toBeCloseTo(COURT_WIDTH - PADDLE_INSET - COURT_WIDTH / 2);
+    expect(scene.rightMagnet.position.y).toBeCloseTo(14 - COURT_HEIGHT / 2);
+    // The repel field is hot; the pull's is cool — the two read apart.
+    const material = scene.rightMagnet.material as THREE.MeshBasicMaterial;
+    expect(material.color.getHex()).toBe(0xee44ff);
+    expect(scene.leftMagnet.visible).toBe(false);
+  });
+
   it("pulses the toxic ball and resets an ordinary one", () => {
     const scene = new GameScene(ASPECT);
     scene.sync(

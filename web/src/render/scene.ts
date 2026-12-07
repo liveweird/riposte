@@ -4,6 +4,7 @@ import {
   BALL_SPEED,
   COURT_HEIGHT,
   COURT_WIDTH,
+  MAGNET_RANGE,
   MAX_BALL_SPEED,
   PADDLE_HEIGHT,
   PADDLE_INSET,
@@ -49,6 +50,10 @@ const POWERUP_COLORS: Record<PowerUpKind, number> = {
   extra_ball: 0xffcc44,
   wall: 0xccd5e0,
   toxic_ball: 0x77ff33,
+  // The magnet pair (ADR 0017): a cool field pulls, a hot one pushes, so the
+  // two read apart at a glance — and the paddle's field wears the same hue.
+  magnet_attract: 0x4488ff,
+  magnet_repel: 0xee44ff,
 };
 const POWERUP_EMISSIVE_INTENSITY = 0.7;
 // The paddle's resting look (ADR 0013): the paddle wears its effects — a
@@ -83,6 +88,12 @@ const HEAT_SPAN_INTENSITY = 0.6;
 // The power-up wall: a translucent barrier behind the paddle's plane.
 const POWERUP_WALL_THICKNESS = 0.3;
 const POWERUP_WALL_COLOR = 0x8fb7dd;
+// The magnet field (ADR 0017): a translucent disc of MAGNET_RANGE around each
+// paddle carrying a magnet, pulsing gently so the field reads as alive — the
+// force itself is invisible, so the reach is what the player sees.
+const MAGNET_OPACITY_MIN = 0.1;
+const MAGNET_OPACITY_SPAN = 0.12;
+const MAGNET_PULSE_RATE = 0.18;
 
 /** The look a paddle wears while its effects run: pure data, so the tests
  * pin it without a scene. */
@@ -181,6 +192,8 @@ export class GameScene {
   readonly drips: THREE.Mesh[] = [];
   readonly leftWall: THREE.Mesh;
   readonly rightWall: THREE.Mesh;
+  readonly leftMagnet: THREE.Mesh;
+  readonly rightMagnet: THREE.Mesh;
   readonly trail: THREE.Points;
   readonly particles: THREE.Points;
   #ballLight: THREE.PointLight;
@@ -230,6 +243,13 @@ export class GameScene {
     this.rightWall.position.x = COURT_WIDTH - PADDLE_INSET + WALL_BEHIND - COURT_WIDTH / 2;
     this.scene.add(this.leftWall, this.rightWall);
 
+    // The magnet fields spread from each paddle's plane, showing exactly
+    // while that paddle carries a magnet (ADR 0017). Their centres follow the
+    // paddle in sync; only their hue and pulse change here.
+    this.leftMagnet = this.#magnetField();
+    this.rightMagnet = this.#magnetField();
+    this.scene.add(this.leftMagnet, this.rightMagnet);
+
     this.trail = this.#cloud(TRAIL_MAX, TRAIL_SIZE, TRAIL_COLOR);
     this.particles = this.#cloud(PARTICLE_MAX, PARTICLE_SIZE, PARTICLE_COLOR);
     this.scene.add(this.trail, this.particles);
@@ -265,6 +285,7 @@ export class GameScene {
     this.#syncPowerUps(state, offsetX, offsetY);
     this.#syncDrips(state, offsetX, offsetY);
     this.#syncWalls(state);
+    this.#syncMagnets(state, offsetX, offsetY);
 
     this.#fillCloud(this.trail, TRAIL_Z, effects.trail);
     this.#fillCloud(this.particles, PARTICLE_Z, effects.particles);
@@ -439,6 +460,66 @@ export class GameScene {
     wall.visible = false;
     wall.position.z = PADDLE_DEPTH / 2;
     return wall;
+  }
+
+  /** Spread each paddle's magnet field exactly while it carries a magnet,
+   * following the paddle and pulsing with the tick (ADR 0017). */
+  #syncMagnets(state: GameState, offsetX: number, offsetY: number): void {
+    this.#syncOneMagnet(
+      this.leftMagnet,
+      state.left_paddle,
+      PADDLE_INSET,
+      offsetX,
+      offsetY,
+      state.tick,
+    );
+    this.#syncOneMagnet(
+      this.rightMagnet,
+      state.right_paddle,
+      COURT_WIDTH - PADDLE_INSET,
+      offsetX,
+      offsetY,
+      state.tick,
+    );
+  }
+
+  #syncOneMagnet(
+    mesh: THREE.Mesh,
+    paddle: GameState["left_paddle"],
+    planeX: number,
+    offsetX: number,
+    offsetY: number,
+    tick: number,
+  ): void {
+    const attract = paddle.effects.some((effect) => effect.kind === "magnet_attract");
+    const repel = paddle.effects.some((effect) => effect.kind === "magnet_repel");
+    mesh.visible = attract || repel;
+    if (!mesh.visible) {
+      return;
+    }
+    // The field is centred on the paddle's plane and follows it; both magnets
+    // at once cancel in the sim, and the field shows the pull's hue.
+    mesh.position.set(planeX - offsetX, paddle.y - offsetY, PADDLE_DEPTH / 2);
+    const material = mesh.material as THREE.MeshBasicMaterial;
+    material.color.setHex(attract ? POWERUP_COLORS.magnet_attract : POWERUP_COLORS.magnet_repel);
+    const pulse = 0.5 + 0.5 * Math.sin(tick * MAGNET_PULSE_RATE);
+    material.opacity = MAGNET_OPACITY_MIN + MAGNET_OPACITY_SPAN * pulse;
+  }
+
+  #magnetField(): THREE.Mesh {
+    const field = new THREE.Mesh(
+      new THREE.CircleGeometry(MAGNET_RANGE, 48),
+      new THREE.MeshBasicMaterial({
+        color: POWERUP_COLORS.magnet_attract,
+        transparent: true,
+        opacity: MAGNET_OPACITY_MIN,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      }),
+    );
+    field.visible = false;
+    field.position.z = PADDLE_DEPTH / 2;
+    return field;
   }
 
   #cloud(count: number, size: number, color: number): THREE.Points {

@@ -22,6 +22,9 @@ in the browser.
 > Balls bounce off each other instead of passing through — multi-ball rallies
 > develop real geometry
 > ([ADR 0016](docs/adr/0016-ball-ball-collisions.md)).
+> Magnets bend the rally: a field pulls the ball toward the paddle or pushes
+> it away, drawn at exactly the reach the simulation ticks
+> ([ADR 0017](docs/adr/0017-magnets.md)).
 
 Two paddles, one ball, first to 11. Play online, hotseat, or against the CPU
 — on a 3D court that keeps growing.
