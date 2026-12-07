@@ -512,7 +512,7 @@ checksum = "63b8176103e19a2643978565ca18b50549f6101881c443590420e4dc998a3c69"
 
 [[package]]
 name = "riposte-core"
-version = "0.12.0"
+version = "0.13.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -521,7 +521,7 @@ dependencies = [
 
 [[package]]
 name = "riposte-protocol"
-version = "0.12.0"
+version = "0.13.0"
 dependencies = [
  "riposte-core",
  "serde",
@@ -531,7 +531,7 @@ dependencies = [
 
 [[package]]
 name = "riposte-server"
-version = "0.12.0"
+version = "0.13.0"
 dependencies = [
  "axum",
  "futures-util",
@@ -544,7 +544,7 @@ dependencies = [
 
 [[package]]
 name = "riposte-wasm"
-version = "0.12.0"
+version = "0.13.0"
 dependencies = [
  "riposte-core",
  "serde_json",
