@@ -170,3 +170,7 @@ the core to fixed-point integers — the public contract and API stay the same.
   hosts rooms, a host generates a shareable code, a guest joins with it, both
   mark ready and the match starts; a room outlives a departing paddle
   ([ADR 0015](./adr/0015-room-codes.md)).
+- **9 — ball-ball collisions:** done — balls bounce off each other instead of
+  passing through: equal-mass elastic clashes along the collision normal, the
+  curse stays with the paddle, ghosts never clash
+  ([ADR 0016](./adr/0016-ball-ball-collisions.md)).

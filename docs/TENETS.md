@@ -103,3 +103,4 @@ Current ADRs:
 - **0013** — Power-ups: the court becomes a minefield — eight power-ups, two activation mechanics, seeded spawning.
 - **0014** — Game configuration: the player sets the rules — the config rides the state, sanitised at the door.
 - **0015** — Room codes: online play becomes invitational — the server hosts rooms; a code is a handshake.
+- **0016** — Ball-ball collisions: balls bounce off each other — equal-mass elastic clashes; the curse stays with the paddle.

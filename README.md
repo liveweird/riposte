@@ -19,6 +19,9 @@ in the browser.
 > Online play is invitational: a host generates a room code, a guest enters
 > it, both mark ready, and the match starts
 > ([ADR 0015](docs/adr/0015-room-codes.md)).
+> Balls bounce off each other instead of passing through — multi-ball rallies
+> develop real geometry
+> ([ADR 0016](docs/adr/0016-ball-ball-collisions.md)).
 
 Two paddles, one ball, first to 11. Play online, hotseat, or against the CPU
 — on a 3D court that keeps growing.

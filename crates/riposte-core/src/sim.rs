@@ -329,9 +329,10 @@ fn move_paddle(paddle: &mut Paddle, input: Input, dt: f64) {
 }
 
 /// Move every ball, bounce it off the walls, paddles, and any power-up wall,
-/// then resolve exits.
+/// settle collisions between the balls, then resolve exits.
 fn move_balls(state: &mut GameState, dt: f64) {
     move_every_ball(state, dt);
+    collide_balls(state);
     check_scores(state);
 }
 
@@ -352,6 +353,79 @@ fn move_every_ball(state: &mut GameState, dt: f64) {
         bounce_paddles(left_paddle, right_paddle, ball, config);
         bounce_power_up_walls(left_paddle, right_paddle, ball);
     }
+}
+
+/// Resolve collisions between the balls: two balls bounce off each other
+/// rather than pass through (ADR 0016). Pairs are visited in a fixed order, so
+/// the resolution is deterministic; the rally's speed survives the clash,
+/// because an elastic collision between equal masses only trades the velocity
+/// components along the collision normal.
+fn collide_balls(state: &mut GameState) {
+    let mut i = 0;
+    while i + 1 < state.balls.len() {
+        let mut j = i + 1;
+        while j < state.balls.len() {
+            // A ball that has left the court is no longer in play: it cannot
+            // clash, and it cannot be clashed with — the score resolves it at
+            // the end of the tick (ADR 0016).
+            if in_play(&state.balls[i]) && in_play(&state.balls[j]) {
+                // Two mutable borrows of one vector need a split: the pair is
+                // disjoint by construction (i < j).
+                let (head, tail) = state.balls.split_at_mut(j);
+                collide_pair(&mut head[i], &mut tail[0]);
+            }
+            j += 1;
+        }
+        i += 1;
+    }
+}
+
+/// Is this ball still on the court? A ball past the goal line is on its way
+/// out; the score resolves it at the end of the tick.
+fn in_play(ball: &Ball) -> bool {
+    ball.pos.x >= 0.0 && ball.pos.x <= COURT_WIDTH
+}
+
+/// Resolve one pair of balls. Overlapping balls are pushed apart along the
+/// normal between their centres — half the overlap each — and, if they were
+/// approaching, exchange the velocity components along that normal: equal
+/// masses in an elastic collision trade normal velocities and keep their
+/// tangential ones. A toxic ball's curse is not carried between balls; the
+/// curse belongs to the paddle that strikes it (ADR 0013).
+fn collide_pair(a: &mut Ball, b: &mut Ball) {
+    let dx = b.pos.x - a.pos.x;
+    let dy = b.pos.y - a.pos.y;
+    let diameter = 2.0 * BALL_RADIUS;
+    let dist_sq = dx * dx + dy * dy;
+    if dist_sq >= diameter * diameter {
+        return;
+    }
+    let dist = dist_sq.sqrt();
+    // The normal from a to b. Coincident centres fall back to a fixed
+    // direction, so the resolution stays deterministic and never divides by
+    // zero — a spawn can land a fresh ball exactly on another.
+    let (nx, ny) = if dist > 0.0 {
+        (dx / dist, dy / dist)
+    } else {
+        (1.0, 0.0)
+    };
+    // Separate: each ball moves half the overlap along the normal.
+    let push = (diameter - dist) / 2.0;
+    a.pos.x -= nx * push;
+    a.pos.y -= ny * push;
+    b.pos.x += nx * push;
+    b.pos.y += ny * push;
+    // Exchange the normal velocity components, but only while approaching;
+    // a pair already separating keeps its velocities. The separation above
+    // stands either way, so the pair ends the tick not overlapping.
+    let approach = (a.vel.x - b.vel.x) * nx + (a.vel.y - b.vel.y) * ny;
+    if approach <= 0.0 {
+        return;
+    }
+    a.vel.x -= approach * nx;
+    a.vel.y -= approach * ny;
+    b.vel.x += approach * nx;
+    b.vel.y += approach * ny;
 }
 
 /// Reflect a ball off the top and bottom walls.
@@ -1198,6 +1272,173 @@ mod tests {
         assert!(
             kinds.contains(&PowerUpKind::PaddleShorter),
             "cursed smaller"
+        );
+    }
+
+    // --- ball-ball collisions (ADR 0016) ---
+
+    fn ball_at(x: f64, y: f64, vx: f64, vy: f64) -> Ball {
+        Ball {
+            pos: Vec2 { x, y },
+            vel: Vec2 { x: vx, y: vy },
+            toxic_ticks: 0,
+        }
+    }
+
+    fn near(a: f64, b: f64) -> bool {
+        (a - b).abs() < 1e-9
+    }
+
+    #[test]
+    fn a_head_on_clash_swaps_the_velocities() {
+        // Two equal masses meeting head-on: an elastic clash trades their
+        // normal velocities, which here is the whole velocity.
+        let mut a = ball_at(10.0, 9.0, 16.0, 0.0);
+        let mut b = ball_at(10.5, 9.0, -16.0, 0.0);
+        collide_pair(&mut a, &mut b);
+        assert!(near(a.vel.x, -16.0) && near(a.vel.y, 0.0), "a rebounded");
+        assert!(near(b.vel.x, 16.0) && near(b.vel.y, 0.0), "b rebounded");
+        // The overlap is separated: exactly one diameter apart, along x.
+        assert!(near(
+            (b.pos.x - a.pos.x).hypot(b.pos.y - a.pos.y),
+            2.0 * BALL_RADIUS
+        ));
+    }
+
+    #[test]
+    fn a_clash_keeps_each_balls_speed() {
+        // The rally's acceleration belongs to paddle hits, not to clashes:
+        // an elastic collision preserves each ball's speed.
+        let mut a = ball_at(10.0, 9.0, 16.0, 0.0);
+        let mut b = ball_at(10.5, 9.0, -16.0, 0.0);
+        let before = a.vel.x.hypot(a.vel.y) + b.vel.x.hypot(b.vel.y);
+        collide_pair(&mut a, &mut b);
+        let after = a.vel.x.hypot(a.vel.y) + b.vel.x.hypot(b.vel.y);
+        assert!(
+            near(before, after),
+            "the clash kept the court's total speed"
+        );
+    }
+
+    #[test]
+    fn a_glancing_clash_trades_only_the_normal_component() {
+        // Balls on a diagonal: the tangential components survive, the normal
+        // ones are exchanged, and the pair ends up separating.
+        let mut a = ball_at(10.0, 9.0, 16.0, 0.0);
+        let mut b = ball_at(10.5, 9.5, -16.0, 0.0);
+        let dx = b.pos.x - a.pos.x;
+        let dy = b.pos.y - a.pos.y;
+        let dist = dx.hypot(dy);
+        let nx = dx / dist;
+        let ny = dy / dist;
+        let approach = (a.vel.x - b.vel.x) * nx + (a.vel.y - b.vel.y) * ny;
+        collide_pair(&mut a, &mut b);
+        let after = (a.vel.x - b.vel.x) * nx + (a.vel.y - b.vel.y) * ny;
+        assert!(near(after, -approach), "the normal velocity reversed");
+        assert!(after < 0.0, "the pair separates after the clash");
+    }
+
+    #[test]
+    fn separating_balls_keep_their_velocities() {
+        // Overlapping but already moving apart: the positions separate, the
+        // velocities are untouched — a clash never re-reflects a pair.
+        let mut a = ball_at(10.0, 9.0, -16.0, 0.0);
+        let mut b = ball_at(10.5, 9.0, 16.0, 0.0);
+        collide_pair(&mut a, &mut b);
+        assert!(near(a.vel.x, -16.0), "a keeps its velocity");
+        assert!(near(b.vel.x, 16.0), "b keeps its velocity");
+        assert!(
+            (b.pos.x - a.pos.x) >= 2.0 * BALL_RADIUS - 1e-9,
+            "the overlap was separated"
+        );
+    }
+
+    #[test]
+    fn distant_balls_are_untouched() {
+        let mut a = ball_at(10.0, 9.0, 16.0, 0.0);
+        let mut b = ball_at(11.0, 9.0, -16.0, 0.0);
+        let before = (a, b);
+        collide_pair(&mut a, &mut b);
+        assert_eq!((a, b), before, "a pair out of reach is nobody's business");
+    }
+
+    #[test]
+    fn coincident_balls_resolve_deterministically() {
+        // A spawn can land a fresh ball exactly on another: the resolution
+        // must not divide by zero or produce NaN.
+        let mut a = ball_at(10.0, 9.0, 4.0, 0.0);
+        let mut b = ball_at(10.0, 9.0, -4.0, 0.0);
+        collide_pair(&mut a, &mut b);
+        assert!(
+            a.pos.x.is_finite() && a.pos.y.is_finite(),
+            "a stayed finite"
+        );
+        assert!(
+            b.pos.x.is_finite() && b.pos.y.is_finite(),
+            "b stayed finite"
+        );
+        assert!(
+            (b.pos.x - a.pos.x).hypot(b.pos.y - a.pos.y) >= 2.0 * BALL_RADIUS - 1e-9,
+            "the coincidence was separated"
+        );
+    }
+
+    #[test]
+    fn two_balls_on_the_court_clash_rather_than_pass() {
+        // Through the whole tick: two balls converging mid-court end the tick
+        // apart, not merged. Each integrates 16/60 per tick, so a pair 1.2
+        // apart meets inside one tick.
+        let mut state = playing();
+        state.balls = vec![
+            ball_at(15.0, 9.0, 16.0, 0.0),
+            ball_at(16.2, 9.0, -16.0, 0.0),
+        ];
+        tick(&mut state, Input::neutral(), Input::neutral());
+        assert_eq!(state.balls.len(), 2, "both balls survived the clash");
+        let (a, b) = (state.balls[0], state.balls[1]);
+        let gap = (b.pos.x - a.pos.x).hypot(b.pos.y - a.pos.y);
+        assert!(gap >= 2.0 * BALL_RADIUS - 1e-9, "they ended the tick apart");
+        assert!(a.vel.x < 0.0 && b.vel.x > 0.0, "each was sent its own way");
+    }
+
+    #[test]
+    fn a_toxic_clash_does_not_carry_the_curse() {
+        // The curse belongs to the paddle that strikes a toxic ball; a clash
+        // between balls is purely physical.
+        let mut state = playing();
+        let mut cursed = ball_at(15.0, 9.0, 16.0, 0.0);
+        cursed.toxic_ticks = TOXIC_LIFETIME_TICKS;
+        state.balls = vec![cursed, ball_at(16.2, 9.0, -16.0, 0.0)];
+        tick(&mut state, Input::neutral(), Input::neutral());
+        assert_eq!(
+            state.balls[1].toxic_ticks, 0,
+            "the ordinary ball stayed ordinary"
+        );
+        assert!(
+            state.balls[0].toxic_ticks > 0,
+            "the cursed ball stayed cursed"
+        );
+    }
+
+    #[test]
+    fn an_exited_ball_does_not_clash_with_a_live_one() {
+        // A ball past the goal line is already gone: it must not deflect the
+        // ball it overlaps as the score resolves it. The pair sits low, where
+        // no paddle reaches, so only the clash rules apply.
+        let mut state = playing();
+        state.balls = vec![
+            ball_at(-0.05, 1.0, -16.0, 0.0),
+            ball_at(0.15, 1.0, 16.0, 0.0),
+        ];
+        tick(&mut state, Input::neutral(), Input::neutral());
+        assert_eq!(state.balls.len(), 1, "the ghost was resolved away");
+        assert!(
+            state.balls[0].vel.x > 0.0,
+            "the live ball kept its course, undeflected"
+        );
+        assert!(
+            state.score.left == 0 && state.score.right == 0,
+            "no point: a ball remains"
         );
     }
 
