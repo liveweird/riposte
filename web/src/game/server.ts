@@ -1,5 +1,5 @@
 import type { PaddleIntent } from "../input/keys";
-import type { GameState } from "../protocol";
+import type { GameState, MatchConfig } from "../protocol";
 import init, { Game } from "../wasm/riposte_wasm";
 import { FixedTimestep } from "./fixed-timestep";
 
@@ -29,10 +29,13 @@ export class ServerMatch {
     this.#game = game;
   }
 
-  /** Load the WASM core and create a match awaiting its first snapshot. */
-  static async create(): Promise<ServerMatch> {
+  /** Load the WASM core and create a match awaiting its first snapshot,
+   * armed with the rules the server will play (ADR 0014) — prediction and
+   * authority start from the same rules, so they cannot disagree about them. */
+  static async create(config: MatchConfig): Promise<ServerMatch> {
     await init();
-    return new ServerMatch(new Game());
+    const seed = BigInt(Math.floor(Math.random() * Number.MAX_SAFE_INTEGER));
+    return new ServerMatch(Game.with_config(JSON.stringify(config), seed));
   }
 
   /**

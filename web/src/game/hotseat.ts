@@ -1,5 +1,5 @@
 import type { PaddleIntent } from "../input/keys";
-import type { GameState } from "../protocol";
+import type { GameState, MatchConfig } from "../protocol";
 import init, { Game } from "../wasm/riposte_wasm";
 import { FixedTimestep } from "./fixed-timestep";
 
@@ -22,15 +22,16 @@ export class HotseatMatch {
     this.#game = game;
   }
 
-  /** Load the WASM core and create a fresh, unstarted match.
+  /** Load the WASM core and create a fresh, unstarted match with the chosen
+   * rules (ADR 0014).
    *
    * The match is seeded from the browser's clock, so the power-up pattern
    * differs between matches while a given seed still replays the same match
    * (ADR 0013). */
-  static async create(): Promise<HotseatMatch> {
+  static async create(config: MatchConfig): Promise<HotseatMatch> {
     await init();
     const seed = BigInt(Math.floor(Math.random() * Number.MAX_SAFE_INTEGER));
-    return new HotseatMatch(Game.with_seed(seed));
+    return new HotseatMatch(Game.with_config(JSON.stringify(config), seed));
   }
 
   /** Begin play, serving toward player 2 (the server's convention). */

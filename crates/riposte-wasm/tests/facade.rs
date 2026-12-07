@@ -57,6 +57,7 @@ fn state_json_matches_the_server_snapshot_shape() {
         keys,
         [
             "balls",
+            "config",
             "left_paddle",
             "power_ups",
             "right_paddle",
@@ -78,6 +79,35 @@ fn state_json_matches_the_server_snapshot_shape() {
     assert!(value["left_paddle"]["effects"].is_array());
     assert!(value["right_paddle"]["y"].is_number());
     assert!(value["power_ups"].is_array());
+    // The rules ride with the state (ADR 0014).
+    assert!(value["config"]["winning_score"].is_number());
+    assert!(value["config"]["ball_speed"].is_number());
+}
+
+#[test]
+fn with_config_plays_the_match_by_the_clients_rules() {
+    // The config travels as JSON shaped exactly like the generated type; a
+    // malformed config is an error, never a panic.
+    let config = serde_json::json!({
+        "winning_score": 3,
+        "ball_speed": 24.0,
+        "speed_increment": 1.0,
+        "max_ball_speed": 40.0,
+        "serve_delay_ticks": 45,
+        "spawn_min_ticks": 360,
+        "spawn_max_ticks": 540,
+        "max_power_ups": 2,
+        "power_up_lifetime_ticks": 720,
+        "effect_ticks": 480,
+        "toxic_lifetime_ticks": 600,
+    });
+    let game = Game::with_config(&config.to_string(), 7).expect("a valid config");
+    let value = parse(&game.state_json());
+    assert_eq!(value["config"]["winning_score"], 3);
+    assert!(
+        Game::with_config("not json", 7).is_err(),
+        "a malformed config is an error"
+    );
 }
 
 #[test]

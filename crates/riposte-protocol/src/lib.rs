@@ -4,7 +4,7 @@
 //! generated from them (see `docs/adr/0001`) so client and server cannot drift.
 
 use riposte_core::Difficulty;
-use riposte_core::state::GameState;
+use riposte_core::state::{GameState, MatchConfig};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -14,10 +14,14 @@ use ts_rs::TS;
 pub enum ClientMessage {
     /// Ask to join a match.
     Join { name: String },
-    /// Ask to join a match against the CPU at the given difficulty. The
-    /// server seats the CPU on the right paddle and starts at once; the
-    /// request is refused unless the match is empty (ADR 0011).
-    JoinCpu { difficulty: Difficulty },
+    /// Ask to join a match against the CPU at the given difficulty, played
+    /// with the client's chosen rules (ADR 0014). The server seats the CPU on
+    /// the right paddle and starts at once; the request is refused unless the
+    /// match is empty (ADR 0011).
+    JoinCpu {
+        difficulty: Difficulty,
+        config: MatchConfig,
+    },
     /// This tick's input for the sender's paddle.
     Input { up: bool, down: bool },
     /// Keep-alive probe; the server answers with [`ServerMessage::Pong`].
@@ -58,9 +62,10 @@ mod tests {
     }
 
     #[test]
-    fn a_cpu_join_names_its_difficulty_on_the_wire() {
+    fn a_cpu_join_names_its_difficulty_and_rules_on_the_wire() {
         let msg = ClientMessage::JoinCpu {
             difficulty: Difficulty::Medium,
+            config: MatchConfig::default(),
         };
         let json = serde_json::to_string(&msg).expect("serialize");
         assert!(
@@ -71,6 +76,7 @@ mod tests {
             json.contains("\"difficulty\":\"medium\""),
             "the tier is snake_case"
         );
+        assert!(json.contains("\"config\""), "the rules ride along");
         let back: ClientMessage = serde_json::from_str(&json).expect("deserialize");
         assert_eq!(msg, back);
     }

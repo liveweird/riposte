@@ -25,7 +25,7 @@ use axum::routing::get;
 use futures_util::stream::SplitSink;
 use futures_util::{SinkExt, StreamExt};
 use riposte_core::sim::TICK_RATE;
-use riposte_core::{Cpu, Difficulty, GameState, Input, MatchStatus, tick};
+use riposte_core::{Cpu, Difficulty, GameState, Input, MatchConfig, MatchStatus, tick};
 use riposte_protocol::{ClientMessage, ServerMessage};
 use tokio::sync::{Mutex, broadcast};
 
@@ -157,8 +157,15 @@ async fn maybe_start_match(shared: &Shared, player: usize) {
 /// The policy drives the right paddle, so the request only stands when the
 /// sender holds the left one and no CPU is seated yet. The serve goes toward
 /// the human — the guest gets first touch, the rule the local mode followed
-/// (ADR 0008).
-async fn seat_cpu(shared: &Shared, player: usize, difficulty: Difficulty) -> bool {
+/// (ADR 0008). The match is rebuilt with the rules the player chose (ADR
+/// 0014): a waiting match has nothing to lose by being reset to its own
+/// configuration.
+async fn seat_cpu(
+    shared: &Shared,
+    player: usize,
+    difficulty: Difficulty,
+    config: MatchConfig,
+) -> bool {
     let mut slots = shared.slots.lock().await;
     let mut cpu = shared.cpu.lock().await;
     if player != 0 || slots[1] || cpu.is_some() {
@@ -170,6 +177,7 @@ async fn seat_cpu(shared: &Shared, player: usize, difficulty: Difficulty) -> boo
     drop(cpu);
     let mut state = shared.state.lock().await;
     if state.status == MatchStatus::Waiting {
+        *state = GameState::with_config(config, fresh_seed());
         state.start(false);
     }
     true
@@ -251,8 +259,8 @@ async fn handle_client_message(
             }
         }
         Ok(ClientMessage::Join { .. }) => {}
-        Ok(ClientMessage::JoinCpu { difficulty }) => {
-            if !seat_cpu(shared, player, difficulty).await {
+        Ok(ClientMessage::JoinCpu { difficulty, config }) => {
+            if !seat_cpu(shared, player, difficulty, config).await {
                 let _ = send(
                     sink,
                     &ServerMessage::Error {

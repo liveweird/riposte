@@ -104,6 +104,22 @@ async function connectWelcomed(url) {
 const isSnapshot = (message) => message.type === "snapshot";
 const isPlaying = (message) => isSnapshot(message) && message.state.status === "Playing";
 
+// The default rules (ADR 0014): the client picks them, the server plays them.
+// Written out here because the smoke test drives the wire directly.
+const DEFAULT_CONFIG = {
+  winning_score: 11,
+  ball_speed: 16,
+  speed_increment: 1,
+  max_ball_speed: 40,
+  serve_delay_ticks: 45,
+  spawn_min_ticks: 360,
+  spawn_max_ticks: 540,
+  max_power_ups: 2,
+  power_up_lifetime_ticks: 720,
+  effect_ticks: 480,
+  toxic_lifetime_ticks: 600,
+};
+
 async function main() {
   // Player 1 joins and is welcomed into slot 0.
   const alice = await connectWithRetry(URL);
@@ -199,12 +215,17 @@ async function main() {
   bob.close();
 
   // The CPU case: with the pair gone the server frees its slots, and a lone
-  // joiner can ask for the CPU.
+  // joiner can ask for the CPU — with rules of their own choosing.
   const { socket: cpuJoiner, welcome: cpuWelcome } = await connectWelcomed(URL);
   check(cpuWelcome.player_id === 0, "the CPU joiner is welcomed as player 1");
-  send(cpuJoiner, { type: "join_cpu", difficulty: "medium" });
+  const cpuConfig = { ...DEFAULT_CONFIG, ball_speed: 20 };
+  send(cpuJoiner, { type: "join_cpu", difficulty: "medium", config: cpuConfig });
   const cpuPlaying = await nextMessage(cpuJoiner, isPlaying, "cpu match start");
   check(cpuPlaying.state.balls[0].vel.x < 0, "the CPU match serves toward the human");
+  check(
+    cpuPlaying.state.config.ball_speed === 20,
+    "the match carries the rules the player chose",
+  );
   const cpuMoved = (m) => isSnapshot(m) && m.state.right_paddle.y !== 9;
   await nextMessage(cpuJoiner, cpuMoved, "cpu paddle movement");
   check(true, "the server CPU steers without any input");

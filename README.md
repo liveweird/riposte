@@ -13,6 +13,9 @@ in the browser.
 > Power-ups make the court a minefield: eight power-ups spring off balls and
 > paddles, with multi-ball, a wall, and a toxic ball
 > ([ADR 0013](docs/adr/0013-power-ups.md)).
+> The player sets the rules — match length, ball speed, acceleration, drop
+> frequency, effect duration, and the power-up cap — persisted between visits
+> ([ADR 0014](docs/adr/0014-game-configuration.md)).
 
 Two paddles, one ball, first to 11. Play online, hotseat, or against the CPU
 — on a 3D court that keeps growing.

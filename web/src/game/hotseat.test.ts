@@ -4,15 +4,15 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 // the fixed-timestep loop logic can be tested without a wasm runtime.
 const { calls, FakeGame, setFinished } = vi.hoisted(() => {
   const calls = {
-    seeded: [] as bigint[],
+    configured: [] as { config: string; seed: bigint }[],
     started: [] as boolean[],
     ticked: [] as boolean[][],
     freed: 0,
   };
   let finished = false;
   class FakeGame {
-    static with_seed(seed: bigint): FakeGame {
-      calls.seeded.push(seed);
+    static with_config(configJson: string, seed: bigint): FakeGame {
+      calls.configured.push({ config: configJson, seed });
       return new FakeGame();
     }
     start(serveRight: boolean): void {
@@ -34,6 +34,7 @@ const { calls, FakeGame, setFinished } = vi.hoisted(() => {
         power_ups: [],
         spawn_ticks: 400,
         spawn_rng: 1,
+        config: {},
       });
     }
     free(): void {
@@ -51,29 +52,35 @@ vi.mock("../wasm/riposte_wasm", () => ({
   Game: FakeGame,
 }));
 
+import type { MatchConfig } from "../protocol";
+import { DEFAULT_SETTINGS, toConfig } from "../settings";
 import { HotseatMatch } from "./hotseat";
+
+const DEFAULT_CONFIG: MatchConfig = toConfig(DEFAULT_SETTINGS);
 
 describe("HotseatMatch", () => {
   beforeEach(() => {
-    calls.seeded.length = 0;
+    calls.configured.length = 0;
     calls.started.length = 0;
     calls.ticked.length = 0;
     calls.freed = 0;
     setFinished(false);
   });
 
-  it("seeds the match from the browser's clock", async () => {
-    await HotseatMatch.create();
-    expect(calls.seeded).toHaveLength(1);
-    // The seed is a whole number below 2^53 — the browser's randomness,
-    // bound for the core's spawning RNG (ADR 0013).
-    const seed = calls.seeded[0];
+  it("creates the match with the chosen rules, seeded from the browser's clock", async () => {
+    await HotseatMatch.create(DEFAULT_CONFIG);
+    expect(calls.configured).toHaveLength(1);
+    // The rules travel as JSON shaped exactly like the generated type
+    // (ADR 0014), and the seed is a whole number below 2^53 — the browser's
+    // randomness, bound for the core's spawning RNG (ADR 0013).
+    const { config, seed } = calls.configured[0];
+    expect(JSON.parse(config)).toEqual(DEFAULT_CONFIG);
     expect(seed).toBeGreaterThan(0n);
     expect(seed).toBeLessThan(BigInt(Number.MAX_SAFE_INTEGER));
   });
 
   it("starts serving toward player 2 and frees on dispose", async () => {
-    const match = await HotseatMatch.create();
+    const match = await HotseatMatch.create(DEFAULT_CONFIG);
     match.start();
     expect(calls.started).toEqual([true]);
     match.dispose();
@@ -81,21 +88,21 @@ describe("HotseatMatch", () => {
   });
 
   it("does not step when the frame is shorter than one tick", async () => {
-    const match = await HotseatMatch.create();
+    const match = await HotseatMatch.create(DEFAULT_CONFIG);
     match.start();
     match.advance(performance.now() + 8); // below the ~16.7ms tick
     expect(calls.ticked).toHaveLength(0);
   });
 
   it("steps the sim at the fixed tick rate", async () => {
-    const match = await HotseatMatch.create();
+    const match = await HotseatMatch.create(DEFAULT_CONFIG);
     match.start();
     match.advance(performance.now() + 40); // ~2 ticks at 60Hz
     expect(calls.ticked).toHaveLength(2);
   });
 
   it("caps catch-up after a stalled frame and drops the backlog", async () => {
-    const match = await HotseatMatch.create();
+    const match = await HotseatMatch.create(DEFAULT_CONFIG);
     match.start();
     match.advance(performance.now() + 5_000); // a backgrounded tab
     expect(calls.ticked).toHaveLength(8); // capped, not 300
@@ -104,7 +111,7 @@ describe("HotseatMatch", () => {
   });
 
   it("passes both paddles' intent to the sim", async () => {
-    const match = await HotseatMatch.create();
+    const match = await HotseatMatch.create(DEFAULT_CONFIG);
     match.start();
     match.setInputs({ up: true, down: false }, { up: false, down: true });
     match.advance(performance.now() + 40);
@@ -113,7 +120,7 @@ describe("HotseatMatch", () => {
 
   it("stops stepping once the match is finished", async () => {
     setFinished(true);
-    const match = await HotseatMatch.create();
+    const match = await HotseatMatch.create(DEFAULT_CONFIG);
     match.start();
     match.advance(performance.now() + 40);
     const afterFinish = calls.ticked.length;

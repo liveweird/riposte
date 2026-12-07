@@ -4,8 +4,16 @@ import { ServerMatch } from "./game/server";
 import { HotseatKeyboard } from "./input/hotseat-keyboard";
 import { KeyboardInput } from "./input/keyboard";
 import { Connection } from "./net/connection";
-import type { Difficulty, GameState } from "./protocol";
+import type { Difficulty, GameState, MatchConfig } from "./protocol";
 import { Renderer } from "./render/renderer";
+import {
+  DEFAULT_SETTINGS,
+  type Frequency,
+  loadSettings,
+  type Settings,
+  saveSettings,
+  toConfig,
+} from "./settings";
 import { Hud, type Mode } from "./ui/hud";
 
 const canvas = document.querySelector<HTMLCanvasElement>("#game");
@@ -17,6 +25,8 @@ const onlineButton = document.querySelector<HTMLButtonElement>("#mode-online");
 const hotseatButton = document.querySelector<HTMLButtonElement>("#mode-hotseat");
 const cpuButton = document.querySelector<HTMLButtonElement>("#mode-cpu");
 const difficultySelect = document.querySelector<HTMLSelectElement>("#cpu-difficulty");
+const settingsButton = document.querySelector<HTMLButtonElement>("#mode-settings");
+const settingsPanel = document.querySelector<HTMLElement>("#settings");
 const rematchButton = document.querySelector<HTMLButtonElement>("#rematch");
 const soundButton = document.querySelector<HTMLButtonElement>("#sound");
 if (
@@ -24,6 +34,8 @@ if (
   !hotseatButton ||
   !cpuButton ||
   !difficultySelect ||
+  !settingsButton ||
+  !settingsPanel ||
   !rematchButton ||
   !soundButton
 ) {
@@ -35,6 +47,8 @@ const controls = {
   hotseat: hotseatButton,
   cpu: cpuButton,
   difficulty: difficultySelect,
+  settings: settingsButton,
+  panel: settingsPanel,
   rematch: rematchButton,
   sound: soundButton,
 };
@@ -62,6 +76,73 @@ let latestState: GameState | null = null;
 // the user has already switched again.
 let generation = 0;
 
+// --- settings: the rules the player tunes (ADR 0014) ---
+
+/** The rules as last chosen; they persist between visits. */
+let settings: Settings = loadSettings();
+
+function control<T extends HTMLElement>(id: string): T {
+  const element = document.querySelector<T>(id);
+  if (!element) {
+    throw new Error(`settings control ${id} not found`);
+  }
+  return element;
+}
+
+/** Read the panel's controls into settings. */
+function readPanel(): Settings {
+  return {
+    winning_score: Number(control<HTMLInputElement>("#set-winning-score").value),
+    ball_speed: Number(control<HTMLInputElement>("#set-ball-speed").value),
+    speed_increment: Number(control<HTMLInputElement>("#set-speed-increment").value),
+    frequency: control<HTMLSelectElement>("#set-frequency").value as Frequency,
+    effect_seconds: Number(control<HTMLInputElement>("#set-effect-seconds").value),
+    max_power_ups: Number(control<HTMLInputElement>("#set-max-power-ups").value),
+  };
+}
+
+/** Write settings into the panel's controls. */
+function writePanel(settings: Settings): void {
+  control<HTMLInputElement>("#set-winning-score").value = String(settings.winning_score);
+  control<HTMLInputElement>("#set-ball-speed").value = String(settings.ball_speed);
+  control<HTMLInputElement>("#set-speed-increment").value = String(settings.speed_increment);
+  control<HTMLSelectElement>("#set-frequency").value = settings.frequency;
+  control<HTMLInputElement>("#set-effect-seconds").value = String(settings.effect_seconds);
+  control<HTMLInputElement>("#set-max-power-ups").value = String(settings.max_power_ups);
+  updateOutputs();
+}
+
+/** Keep the sliders' readouts honest with their values. */
+function updateOutputs(): void {
+  control<HTMLOutputElement>("#out-ball-speed").textContent =
+    `${control<HTMLInputElement>("#set-ball-speed").value} u/s`;
+  control<HTMLOutputElement>("#out-speed-increment").textContent =
+    `+${control<HTMLInputElement>("#set-speed-increment").value} per hit`;
+  control<HTMLOutputElement>("#out-effect-seconds").textContent =
+    `${control<HTMLInputElement>("#set-effect-seconds").value} s`;
+}
+
+writePanel(settings);
+
+// A committed change (release, not drag) re-reads, persists, and restarts a
+// local match so the new rules take effect at once.
+for (const element of settingsPanel.querySelectorAll("input, select")) {
+  element.addEventListener("change", () => {
+    settings = readPanel();
+    saveSettings(settings);
+    updateOutputs();
+    if (mode === "hotseat" || mode === "cpu") {
+      void setMode(mode);
+    }
+  });
+  element.addEventListener("input", updateOutputs);
+}
+
+controls.settings.addEventListener("click", () => {
+  settingsPanel.hidden = !settingsPanel.hidden;
+  controls.settings.setAttribute("aria-expanded", String(!settingsPanel.hidden));
+});
+
 // --- server sessions: online play and vs-CPU, both over one WebSocket ---
 
 let connection: Connection | null = null;
@@ -71,8 +152,8 @@ let detachOnlineInput: (() => void) | null = null;
 /**
  * Start a server-driven session: online play, or a match against the CPU
  * (ADR 0011). The CPU ask rides the welcome — once the server tells us which
- * paddle we hold, we ask it to seat the policy — and prediction arms the same
- * way in both modes.
+ * paddle we hold, we ask it to seat the policy with the rules we chose (ADR
+ * 0014) — and prediction arms the same way in both modes.
  */
 function startServer(kind: "online" | "cpu"): void {
   const conn = new Connection();
@@ -85,9 +166,11 @@ function startServer(kind: "online" | "cpu"): void {
     onWelcome: (playerId) => {
       hud.setMode(kind, playerId);
       if (kind === "cpu") {
-        conn.sendJoinCpu(readDifficulty());
+        conn.sendJoinCpu(readDifficulty(), toConfig(settings));
       }
-      void armPrediction(playerId);
+      // Online matches play the default rules until rooms carry settings;
+      // the CPU match plays exactly the rules the player tuned.
+      void armPrediction(playerId, kind === "cpu" ? toConfig(settings) : defaultConfig());
     },
     onSnapshot: (state) => {
       latestState = state;
@@ -99,15 +182,21 @@ function startServer(kind: "online" | "cpu"): void {
   hud.setMode(kind, null);
 }
 
+/** The default rules, as a config: what an online match plays until rooms
+ * carry settings of their own. */
+function defaultConfig(): MatchConfig {
+  return toConfig(DEFAULT_SETTINGS);
+}
+
 /**
  * Turn on client-side prediction once the welcome tells us which paddle we
  * control. Prediction is an enhancement: until it is armed (or if the WASM
  * core fails to load) the client renders the authoritative snapshots as-is.
  */
-async function armPrediction(playerId: number): Promise<void> {
+async function armPrediction(playerId: number, config: MatchConfig): Promise<void> {
   const mine = generation;
   try {
-    const match = await ServerMatch.create();
+    const match = await ServerMatch.create(config);
     if (mine !== generation) {
       // The user switched modes while the WASM core was loading.
       match.dispose();
@@ -145,7 +234,7 @@ function stopHotseat(): void {
 
 async function startHotseat(mine: number): Promise<void> {
   try {
-    const match = await HotseatMatch.create();
+    const match = await HotseatMatch.create(toConfig(settings));
     if (mine !== generation) {
       // The user switched modes while the WASM core was loading.
       match.dispose();
@@ -196,6 +285,13 @@ function updateModeButtons(): void {
   controls.hotseat.classList.toggle("active", mode === "hotseat");
   controls.cpu.classList.toggle("active", mode === "cpu");
   controls.difficulty.hidden = mode !== "cpu";
+  // Online matches play the default rules until rooms carry settings, so the
+  // panel only shows for the modes it governs.
+  controls.settings.hidden = mode === "online";
+  if (mode === "online") {
+    controls.panel.hidden = true;
+    controls.settings.setAttribute("aria-expanded", "false");
+  }
 }
 
 controls.online.addEventListener("click", () => void setMode("online"));

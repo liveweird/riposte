@@ -1,5 +1,6 @@
 import { PADDLE_HEIGHT } from "../constants";
 import type { GameState } from "../protocol";
+import { DEFAULT_SETTINGS, toConfig } from "../settings";
 
 /**
  * A centred, in-play match state for renderer tests to vary.
@@ -20,6 +21,7 @@ export function matchState(overrides: Partial<GameState> = {}): GameState {
     power_ups: [],
     spawn_ticks: 400,
     spawn_rng: 1,
+    config: toConfig(DEFAULT_SETTINGS),
     ...overrides,
   };
 }

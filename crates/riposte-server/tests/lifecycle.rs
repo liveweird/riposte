@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use axum::serve;
 use futures_util::{SinkExt, StreamExt};
-use riposte_core::{Difficulty, MatchStatus};
+use riposte_core::{Difficulty, MatchConfig, MatchStatus};
 use riposte_protocol::{ClientMessage, ServerMessage};
 use riposte_server::{Shared, router};
 use tokio::net::TcpListener;
@@ -52,9 +52,15 @@ async fn send_input(ws: &mut WsStream, up: bool, down: bool) {
     ws.send(Message::Text(json.into())).await.expect("send");
 }
 
-/// Ask to play against the CPU at the given difficulty.
+/// Ask to play against the CPU at the given difficulty, with the default
+/// rules.
 async fn send_join_cpu(ws: &mut WsStream, difficulty: Difficulty) {
-    let message = ClientMessage::JoinCpu { difficulty };
+    send_join_cpu_with(ws, difficulty, MatchConfig::default()).await;
+}
+
+/// Ask to play against the CPU with explicit rules.
+async fn send_join_cpu_with(ws: &mut WsStream, difficulty: Difficulty, config: MatchConfig) {
+    let message = ClientMessage::JoinCpu { difficulty, config };
     let json = serde_json::to_string(&message).expect("serialize");
     ws.send(Message::Text(json.into())).await.expect("send");
 }
@@ -193,6 +199,32 @@ async fn a_cpu_join_starts_a_match_with_the_server_policy() {
     assert!(
         state.balls[0].vel.x < 0.0,
         "the serve goes toward the human"
+    );
+}
+
+#[tokio::test]
+async fn a_cpu_match_is_played_with_the_rules_the_player_chose() {
+    let url = spawn_server().await;
+    let (mut ws, _) = join(&url).await;
+
+    // A slow ball and a short match: the rules must survive the trip from
+    // the client to the authoritative state.
+    let config = MatchConfig {
+        winning_score: 3,
+        ball_speed: 8.0,
+        ..MatchConfig::default()
+    };
+    send_join_cpu_with(&mut ws, Difficulty::Easy, config.clone()).await;
+
+    let (_, message) = read_until(ws, is_playing).await;
+    let ServerMessage::Snapshot { state } = message else {
+        unreachable!("predicate only matches snapshots")
+    };
+    assert_eq!(state.config, config, "the match carries the chosen rules");
+    assert_eq!(
+        state.balls[0].vel.x.abs(),
+        8.0,
+        "the serve runs at the configured speed"
     );
 }
 

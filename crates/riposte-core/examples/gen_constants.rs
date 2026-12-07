@@ -5,8 +5,10 @@
 //! `make contract`; CI fails if regenerating them changes the file.
 
 use riposte_core::sim::{
-    BALL_RADIUS, BALL_SPEED, COURT_HEIGHT, COURT_WIDTH, MAX_BALL_SPEED, PADDLE_HEIGHT,
-    PADDLE_INSET, PADDLE_POWERUP_DRIFT_SPEED, POWERUP_RADIUS, TICK_RATE, WALL_BEHIND,
+    BALL_RADIUS, BALL_SPEED, COURT_HEIGHT, COURT_WIDTH, EFFECT_TICKS, MAX_BALL_SPEED,
+    MAX_POWER_UPS, PADDLE_HEIGHT, PADDLE_INSET, PADDLE_POWERUP_DRIFT_SPEED, POWERUP_LIFETIME_TICKS,
+    POWERUP_RADIUS, SERVE_DELAY_TICKS, SPAWN_MAX_TICKS, SPAWN_MIN_TICKS, SPEED_INCREMENT,
+    TICK_RATE, TOXIC_LIFETIME_TICKS, WALL_BEHIND, WINNING_SCORE,
 };
 
 /// Written above the generated values so the file never looks hand-maintained.
@@ -33,6 +35,17 @@ fn main() {
             "PADDLE_POWERUP_DRIFT_SPEED",
             PADDLE_POWERUP_DRIFT_SPEED.to_string(),
         ),
+        // The rules a match can be configured with (ADR 0014): the client
+        // builds a MatchConfig from these, never from hand-kept mirrors.
+        ("WINNING_SCORE", WINNING_SCORE.to_string()),
+        ("SPEED_INCREMENT", SPEED_INCREMENT.to_string()),
+        ("SERVE_DELAY_TICKS", SERVE_DELAY_TICKS.to_string()),
+        ("SPAWN_MIN_TICKS", SPAWN_MIN_TICKS.to_string()),
+        ("SPAWN_MAX_TICKS", SPAWN_MAX_TICKS.to_string()),
+        ("MAX_POWER_UPS", MAX_POWER_UPS.to_string()),
+        ("POWERUP_LIFETIME_TICKS", POWERUP_LIFETIME_TICKS.to_string()),
+        ("EFFECT_TICKS", EFFECT_TICKS.to_string()),
+        ("TOXIC_LIFETIME_TICKS", TOXIC_LIFETIME_TICKS.to_string()),
     ] {
         out.push_str(&format!("export const {name} = {value};\n"));
     }

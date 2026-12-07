@@ -156,3 +156,8 @@ the core to fixed-point integers — the public contract and API stay the same.
   goes multi-entity (multi-ball, seeded spawning in the state, the wall, the
   toxic ball); the CPU keeps playing pure Pong
   ([ADR 0013](./adr/0013-power-ups.md)).
+- **7 — game configuration:** done — the player sets the rules: match length,
+  ball speed, rally acceleration, drop frequency, effect duration, and the
+  power-up cap; the config rides the state, the server sanitises what clients
+  send, and settings persist between visits
+  ([ADR 0014](./adr/0014-game-configuration.md)).

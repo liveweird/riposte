@@ -14,5 +14,6 @@ pub use cpu::{Cpu, Difficulty};
 pub use input::Input;
 pub use sim::tick;
 pub use state::{
-    ActiveEffect, Ball, GameState, MatchStatus, Paddle, PowerUp, PowerUpKind, Score, Vec2,
+    ActiveEffect, Ball, GameState, MatchConfig, MatchStatus, Paddle, PowerUp, PowerUpKind, Score,
+    Vec2,
 };

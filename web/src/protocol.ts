@@ -63,6 +63,53 @@ export type Paddle = {
 
 export type Score = { left: number; right: number };
 
+export type MatchConfig = {
+  /**
+   * Points required to win the match.
+   */
+  winning_score: number;
+  /**
+   * Initial ball speed, in court units per second.
+   */
+  ball_speed: number;
+  /**
+   * Speed added to the ball on every paddle hit (rallies accelerate).
+   */
+  speed_increment: number;
+  /**
+   * Upper bound on ball speed.
+   */
+  max_ball_speed: number;
+  /**
+   * Ticks the ball waits at centre after a point before being served again.
+   */
+  serve_delay_ticks: number;
+  /**
+   * Lower end of the power-up spawn window, in ticks.
+   */
+  spawn_min_ticks: number;
+  /**
+   * Upper end of the power-up spawn window, in ticks.
+   */
+  spawn_max_ticks: number;
+  /**
+   * The most power-ups on the court at once.
+   */
+  max_power_ups: number;
+  /**
+   * A power-up expires untouched after this many ticks.
+   */
+  power_up_lifetime_ticks: number;
+  /**
+   * A paddle effect lasts this many ticks.
+   */
+  effect_ticks: number;
+  /**
+   * A toxic ball lives this many ticks.
+   */
+  toxic_lifetime_ticks: number;
+};
+
 export type MatchStatus = "Waiting" | "Playing" | "Finished";
 
 export type GameState = {
@@ -106,13 +153,19 @@ export type GameState = {
    * `Math.random` in the browser.
    */
   spawn_rng: number;
+  /**
+   * The rules this match is played with (ADR 0014). `serde(default)` keeps
+   * snapshots from before the config existed parseable: a missing config
+   * means the defaults, which is what those matches played with anyway.
+   */
+  config: MatchConfig;
 };
 
 export type Difficulty = "easy" | "medium" | "hard";
 
 export type ClientMessage =
   | { type: "join"; name: string }
-  | { type: "join_cpu"; difficulty: Difficulty }
+  | { type: "join_cpu"; difficulty: Difficulty; config: MatchConfig }
   | { type: "input"; up: boolean; down: boolean }
   | { type: "ping"; t: number };
 

@@ -85,6 +85,39 @@ pub struct PowerUp {
     pub ticks: u32,
 }
 
+/// The rules a match is played with (ADR 0014).
+///
+/// Every knob the court bends lives here, so a match can be tuned without
+/// touching the code — the defaults are the rules the game has always played
+/// with. The config travels with the state: the same rules tick the
+/// authoritative server, the WASM core, and every client's prediction, and a
+/// snapshot missing the config parses as the defaults.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct MatchConfig {
+    /// Points required to win the match.
+    pub winning_score: u32,
+    /// Initial ball speed, in court units per second.
+    pub ball_speed: f64,
+    /// Speed added to the ball on every paddle hit (rallies accelerate).
+    pub speed_increment: f64,
+    /// Upper bound on ball speed.
+    pub max_ball_speed: f64,
+    /// Ticks the ball waits at centre after a point before being served again.
+    pub serve_delay_ticks: u32,
+    /// Lower end of the power-up spawn window, in ticks.
+    pub spawn_min_ticks: u32,
+    /// Upper end of the power-up spawn window, in ticks.
+    pub spawn_max_ticks: u32,
+    /// The most power-ups on the court at once.
+    pub max_power_ups: u32,
+    /// A power-up expires untouched after this many ticks.
+    pub power_up_lifetime_ticks: u32,
+    /// A paddle effect lasts this many ticks.
+    pub effect_ticks: u32,
+    /// A toxic ball lives this many ticks.
+    pub toxic_lifetime_ticks: u32,
+}
+
 /// Whether play is live or the match has ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub enum MatchStatus {
@@ -136,4 +169,9 @@ pub struct GameState {
     /// from its seed. Seeded from the wall clock on the server and from
     /// `Math.random` in the browser.
     pub spawn_rng: u64,
+    /// The rules this match is played with (ADR 0014). `serde(default)` keeps
+    /// snapshots from before the config existed parseable: a missing config
+    /// means the defaults, which is what those matches played with anyway.
+    #[serde(default)]
+    pub config: MatchConfig,
 }

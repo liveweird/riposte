@@ -9,7 +9,7 @@
 //! Matches against the CPU are no longer simulated here: the server seats
 //! the same `riposte_core` policy for online vs-CPU play (ADR 0011).
 
-use riposte_core::{GameState, Input};
+use riposte_core::{GameState, Input, MatchConfig};
 use wasm_bindgen::prelude::*;
 
 /// A local match the client creates, starts, and advances tick by tick.
@@ -42,6 +42,20 @@ impl Game {
         Self {
             state: GameState::with_seed(seed),
         }
+    }
+
+    /// A fresh match played with the client's chosen rules and seed (ADR
+    /// 0014). The config arrives as JSON shaped exactly like the generated
+    /// `MatchConfig` type, so client and core cannot disagree about the
+    /// schema; a malformed config is an error the caller sees, never a panic.
+    /// The error is a plain message: wasm-bindgen throws it as a `JsError` in
+    /// the browser, and the facade tests exercise it natively.
+    pub fn with_config(config_json: &str, seed: u64) -> Result<Self, String> {
+        let config: MatchConfig = serde_json::from_str(config_json)
+            .map_err(|error| format!("invalid match config: {error}"))?;
+        Ok(Self {
+            state: GameState::with_config(config, seed),
+        })
     }
 
     /// Serve the ball toward `serve_right` and begin play.

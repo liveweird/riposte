@@ -9,6 +9,9 @@ const { calls, FakeGame } = vi.hoisted(() => {
     freed: 0,
   };
   class FakeGame {
+    static with_config(_configJson: string, _seed: bigint): FakeGame {
+      return new FakeGame();
+    }
     reconcile(json: string): boolean {
       calls.reconciled.push(json);
       return true;
@@ -29,6 +32,7 @@ const { calls, FakeGame } = vi.hoisted(() => {
         power_ups: [],
         spawn_ticks: 400,
         spawn_rng: 1,
+        config: DEFAULT_CONFIG,
       });
     }
     free(): void {
@@ -43,8 +47,11 @@ vi.mock("../wasm/riposte_wasm", () => ({
   Game: FakeGame,
 }));
 
-import type { GameState } from "../protocol";
+import type { GameState, MatchConfig } from "../protocol";
+import { DEFAULT_SETTINGS, toConfig } from "../settings";
 import { ServerMatch } from "./server";
+
+const DEFAULT_CONFIG: MatchConfig = toConfig(DEFAULT_SETTINGS);
 
 const snapshot = (): GameState => ({
   tick: 7,
@@ -58,6 +65,7 @@ const snapshot = (): GameState => ({
   power_ups: [],
   spawn_ticks: 400,
   spawn_rng: 1,
+  config: DEFAULT_CONFIG,
 });
 
 describe("ServerMatch", () => {
@@ -68,13 +76,13 @@ describe("ServerMatch", () => {
   });
 
   it("predicts nothing until the welcome identifies the player", async () => {
-    const match = await ServerMatch.create();
+    const match = await ServerMatch.create(DEFAULT_CONFIG);
     expect(match.advance(performance.now() + 40)).toBeNull();
     expect(calls.ticked).toHaveLength(0);
   });
 
   it("steps the prediction with the player's own input, opponent neutral", async () => {
-    const match = await ServerMatch.create();
+    const match = await ServerMatch.create(DEFAULT_CONFIG);
     match.setPlayer(0);
     match.setInput({ up: true, down: false });
     match.advance(performance.now() + 40); // ~2 ticks at 60Hz
@@ -85,7 +93,7 @@ describe("ServerMatch", () => {
   });
 
   it("maps player 2 to the right paddle", async () => {
-    const match = await ServerMatch.create();
+    const match = await ServerMatch.create(DEFAULT_CONFIG);
     match.setPlayer(1);
     match.setInput({ up: false, down: true });
     match.advance(performance.now() + 40);
@@ -95,7 +103,7 @@ describe("ServerMatch", () => {
   });
 
   it("re-anchors to every authoritative snapshot", async () => {
-    const match = await ServerMatch.create();
+    const match = await ServerMatch.create(DEFAULT_CONFIG);
     match.setPlayer(0);
     const state = snapshot();
     match.reconcile(state);
@@ -103,7 +111,7 @@ describe("ServerMatch", () => {
   });
 
   it("returns the predicted state for rendering", async () => {
-    const match = await ServerMatch.create();
+    const match = await ServerMatch.create(DEFAULT_CONFIG);
     match.setPlayer(0);
     const state = match.advance(performance.now() + 40);
     expect(state).not.toBeNull();
@@ -111,7 +119,7 @@ describe("ServerMatch", () => {
   });
 
   it("frees the WASM match on dispose", async () => {
-    const match = await ServerMatch.create();
+    const match = await ServerMatch.create(DEFAULT_CONFIG);
     match.setPlayer(0);
     match.dispose();
     expect(calls.freed).toBe(1);

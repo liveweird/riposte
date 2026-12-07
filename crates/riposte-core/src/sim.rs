@@ -5,7 +5,8 @@
 
 use crate::input::Input;
 use crate::state::{
-    ActiveEffect, Ball, GameState, MatchStatus, Paddle, PowerUp, PowerUpKind, Score, Vec2,
+    ActiveEffect, Ball, GameState, MatchConfig, MatchStatus, Paddle, PowerUp, PowerUpKind, Score,
+    Vec2,
 };
 
 /// Simulation ticks per second.
@@ -43,7 +44,7 @@ pub const SPAWN_MIN_TICKS: u32 = 360;
 /// Upper end of the spawn window (~9 s).
 pub const SPAWN_MAX_TICKS: u32 = 540;
 /// The most power-ups on the court at once.
-pub const MAX_POWER_UPS: usize = 2;
+pub const MAX_POWER_UPS: u32 = 2;
 /// A power-up expires untouched after ~12 s.
 pub const POWERUP_LIFETIME_TICKS: u32 = 720;
 /// A paddle effect lasts ~8 s.
@@ -93,6 +94,62 @@ const SPEED_FACTOR_MAX: f64 = 2.0;
 /// How close a power-up must be to a paddle plane to be caught.
 const CATCH_EPSILON: f64 = 0.001;
 
+impl Default for MatchConfig {
+    /// The defaults are the constants above — one source of truth: a match
+    /// played with the default config plays exactly the game the court has
+    /// always played.
+    fn default() -> Self {
+        Self {
+            winning_score: WINNING_SCORE,
+            ball_speed: BALL_SPEED,
+            speed_increment: SPEED_INCREMENT,
+            max_ball_speed: MAX_BALL_SPEED,
+            serve_delay_ticks: SERVE_DELAY_TICKS,
+            spawn_min_ticks: SPAWN_MIN_TICKS,
+            spawn_max_ticks: SPAWN_MAX_TICKS,
+            max_power_ups: MAX_POWER_UPS,
+            power_up_lifetime_ticks: POWERUP_LIFETIME_TICKS,
+            effect_ticks: EFFECT_TICKS,
+            toxic_lifetime_ticks: TOXIC_LIFETIME_TICKS,
+        }
+    }
+}
+
+impl MatchConfig {
+    /// The config clamped to sane bounds. A match is configured from whatever
+    /// a client sends, so every knob folds back into a playable range: a
+    /// reversed spawn window, a zero ball speed, or a thousand-point match
+    /// cannot reach the tick. The speed ceiling never sits below the serve
+    /// speed, and the spawn window never reverses.
+    #[must_use]
+    pub fn sanitized(self) -> Self {
+        let winning_score = self.winning_score.clamp(1, 99);
+        let ball_speed = self.ball_speed.clamp(1.0, 100.0);
+        let speed_increment = self.speed_increment.clamp(0.0, 10.0);
+        let max_ball_speed = self.max_ball_speed.clamp(ball_speed, 200.0);
+        let serve_delay_ticks = self.serve_delay_ticks.min(3600);
+        let spawn_min_ticks = self.spawn_min_ticks.clamp(1, 100_000);
+        let spawn_max_ticks = self.spawn_max_ticks.max(spawn_min_ticks).min(100_000);
+        let max_power_ups = self.max_power_ups.min(16);
+        let power_up_lifetime_ticks = self.power_up_lifetime_ticks.clamp(1, 100_000);
+        let effect_ticks = self.effect_ticks.clamp(1, 100_000);
+        let toxic_lifetime_ticks = self.toxic_lifetime_ticks.clamp(1, 100_000);
+        Self {
+            winning_score,
+            ball_speed,
+            speed_increment,
+            max_ball_speed,
+            serve_delay_ticks,
+            spawn_min_ticks,
+            spawn_max_ticks,
+            max_power_ups,
+            power_up_lifetime_ticks,
+            effect_ticks,
+            toxic_lifetime_ticks,
+        }
+    }
+}
+
 impl PowerUpKind {
     /// Whether this power-up springs when the **ball** strikes it, as opposed to
     /// when a **paddle** touches it.
@@ -140,8 +197,23 @@ impl GameState {
     /// state, so zero cannot stick.
     #[must_use]
     pub fn with_seed(seed: u64) -> Self {
+        Self::with_config(MatchConfig::default(), seed)
+    }
+
+    /// A fresh match played with the given rules, seeded for spawning. The
+    /// rules are sanitised on the way in (ADR 0014): whatever a match is
+    /// configured with, the config that ticks is always playable — the
+    /// server applies this to configs a client sends over the wire, so no
+    /// knob can arrive absurd.
+    #[must_use]
+    pub fn with_config(config: MatchConfig, seed: u64) -> Self {
+        let config = config.sanitized();
         let mut spawn_rng = seed | 1;
-        let spawn_ticks = rng_range(&mut spawn_rng, SPAWN_MIN_TICKS, SPAWN_MAX_TICKS);
+        let spawn_ticks = rng_range(
+            &mut spawn_rng,
+            config.spawn_min_ticks,
+            config.spawn_max_ticks,
+        );
         Self {
             tick: 0,
             status: MatchStatus::Waiting,
@@ -158,6 +230,7 @@ impl GameState {
             power_ups: Vec::new(),
             spawn_ticks,
             spawn_rng,
+            config,
         }
     }
 
@@ -170,7 +243,7 @@ impl GameState {
         let dir = if serve_right { 1.0 } else { -1.0 };
         for ball in &mut self.balls {
             ball.vel = Vec2 {
-                x: dir * BALL_SPEED,
+                x: dir * self.config.ball_speed,
                 y: 0.0,
             };
         }
@@ -240,7 +313,7 @@ fn serve(state: &mut GameState) {
     let dir = if state.serve_right { 1.0 } else { -1.0 };
     for ball in &mut state.balls {
         ball.vel = Vec2 {
-            x: dir * BALL_SPEED,
+            x: dir * state.config.ball_speed,
             y: 0.0,
         };
     }
@@ -269,13 +342,14 @@ fn move_every_ball(state: &mut GameState, dt: f64) {
         balls,
         left_paddle,
         right_paddle,
+        config,
         ..
     } = state;
     for ball in balls.iter_mut() {
         ball.pos.x += ball.vel.x * dt;
         ball.pos.y += ball.vel.y * dt;
         bounce_walls(ball);
-        bounce_paddles(left_paddle, right_paddle, ball);
+        bounce_paddles(left_paddle, right_paddle, ball, config);
         bounce_power_up_walls(left_paddle, right_paddle, ball);
     }
 }
@@ -294,14 +368,14 @@ fn bounce_walls(ball: &mut Ball) {
 /// Reflect a ball off whichever paddle it has reached, angling the rebound by
 /// how off-centre the hit was and accelerating the rally. A toxic ball curses
 /// whoever strikes it.
-fn bounce_paddles(left: &mut Paddle, right: &mut Paddle, ball: &mut Ball) {
+fn bounce_paddles(left: &mut Paddle, right: &mut Paddle, ball: &mut Ball, config: &MatchConfig) {
     let hit_left =
         ball.vel.x < 0.0 && ball.pos.x - BALL_RADIUS <= PADDLE_INSET && covers(ball.pos.y, left);
     if hit_left {
         ball.pos.x = PADDLE_INSET + BALL_RADIUS;
-        rebound(ball, left.y, left.height, 1.0);
+        rebound(ball, left.y, left.height, 1.0, config);
         if ball.toxic_ticks > 0 {
-            curse(left);
+            curse(left, config);
         }
     }
     let hit_right = ball.vel.x > 0.0
@@ -309,9 +383,9 @@ fn bounce_paddles(left: &mut Paddle, right: &mut Paddle, ball: &mut Ball) {
         && covers(ball.pos.y, right);
     if hit_right {
         ball.pos.x = COURT_WIDTH - PADDLE_INSET - BALL_RADIUS;
-        rebound(ball, right.y, right.height, -1.0);
+        rebound(ball, right.y, right.height, -1.0, config);
         if ball.toxic_ticks > 0 {
-            curse(right);
+            curse(right, config);
         }
     }
 }
@@ -324,10 +398,16 @@ fn covers(ball_y: f64, paddle: &Paddle) -> bool {
 
 /// Reflect the ball off a paddle, angling the rebound by how off-centre the hit
 /// was and accelerating the rally.
-fn rebound(ball: &mut Ball, paddle_y: f64, paddle_height: f64, direction: f64) {
+fn rebound(
+    ball: &mut Ball,
+    paddle_y: f64,
+    paddle_height: f64,
+    direction: f64,
+    config: &MatchConfig,
+) {
     let offset = ((ball.pos.y - paddle_y) / (paddle_height / 2.0)).clamp(-1.0, 1.0);
     let base = ball.vel.x.hypot(ball.vel.y);
-    let speed = (base + SPEED_INCREMENT).min(MAX_BALL_SPEED);
+    let speed = (base + config.speed_increment).min(config.max_ball_speed);
     let angle = offset * MAX_REBOUND_ANGLE;
     ball.vel = Vec2 {
         x: direction * speed * angle.cos(),
@@ -395,7 +475,9 @@ fn award(state: &mut GameState, right_scored: bool) {
     }
     // The court clears on a point: every live power-up is removed.
     state.power_ups.clear();
-    if state.score.left >= WINNING_SCORE || state.score.right >= WINNING_SCORE {
+    let won = state.score.left >= state.config.winning_score
+        || state.score.right >= state.config.winning_score;
+    if won {
         state.status = MatchStatus::Finished;
         return;
     }
@@ -405,7 +487,7 @@ fn award(state: &mut GameState, right_scored: bool) {
         toxic_ticks: 0,
     }];
     state.serve_right = !right_scored;
-    state.serve_ticks = SERVE_DELAY_TICKS;
+    state.serve_ticks = state.config.serve_delay_ticks;
 }
 
 /// Step the power-up court: age and drift the live power-ups, expire them, and
@@ -420,10 +502,14 @@ fn step_power_ups(state: &mut GameState) {
     state.power_ups.retain(|power_up| power_up.ticks > 0);
     state.spawn_ticks = state.spawn_ticks.saturating_sub(1);
     if state.spawn_ticks == 0 {
-        if state.power_ups.len() < MAX_POWER_UPS {
+        if (state.power_ups.len() as u32) < state.config.max_power_ups {
             spawn_power_up(state);
         }
-        state.spawn_ticks = rng_range(&mut state.spawn_rng, SPAWN_MIN_TICKS, SPAWN_MAX_TICKS);
+        state.spawn_ticks = rng_range(
+            &mut state.spawn_rng,
+            state.config.spawn_min_ticks,
+            state.config.spawn_max_ticks,
+        );
     }
 }
 
@@ -463,7 +549,7 @@ fn spawn_power_up(state: &mut GameState) {
     state.power_ups.push(PowerUp {
         kind,
         pos,
-        ticks: POWERUP_LIFETIME_TICKS,
+        ticks: state.config.power_up_lifetime_ticks,
     });
 }
 
@@ -529,7 +615,7 @@ fn apply_ball_power_up(state: &mut GameState, kind: PowerUpKind) {
     match kind {
         PowerUpKind::BallFaster => speed_up_all_balls(state),
         PowerUpKind::ExtraBall => spawn_served_ball(state, 0),
-        PowerUpKind::ToxicBall => spawn_served_ball(state, TOXIC_LIFETIME_TICKS),
+        PowerUpKind::ToxicBall => spawn_served_ball(state, state.config.toxic_lifetime_ticks),
         _ => {}
     }
 }
@@ -540,7 +626,7 @@ fn speed_up_all_balls(state: &mut GameState) {
     for ball in &mut state.balls {
         let speed = ball.vel.x.hypot(ball.vel.y);
         if speed > 0.0 {
-            let boosted = (speed * BALL_FASTER_FACTOR).min(MAX_BALL_SPEED);
+            let boosted = (speed * BALL_FASTER_FACTOR).min(state.config.max_ball_speed);
             let scale = boosted / speed;
             ball.vel.x *= scale;
             ball.vel.y *= scale;
@@ -556,7 +642,7 @@ fn spawn_served_ball(state: &mut GameState, toxic_ticks: u32) {
     state.balls.push(Ball {
         pos: centre(),
         vel: Vec2 {
-            x: dir * BALL_SPEED,
+            x: dir * state.config.ball_speed,
             y: 0.0,
         },
         toxic_ticks,
@@ -573,8 +659,8 @@ fn collect_paddle_power_ups(state: &mut GameState) {
         {
             state.power_ups.remove(i);
             match side {
-                Side::Left => apply_effect(&mut state.left_paddle, power_up.kind),
-                Side::Right => apply_effect(&mut state.right_paddle, power_up.kind),
+                Side::Left => apply_effect(&mut state.left_paddle, power_up.kind, &state.config),
+                Side::Right => apply_effect(&mut state.right_paddle, power_up.kind, &state.config),
             }
             continue;
         }
@@ -620,21 +706,21 @@ enum Side {
 /// Refresh an existing effect of this kind, or add a new one, and make the
 /// paddle's live height reflect it at once — the paddle is never a tick stale
 /// about its own size.
-fn apply_effect(paddle: &mut Paddle, kind: PowerUpKind) {
+fn apply_effect(paddle: &mut Paddle, kind: PowerUpKind, config: &MatchConfig) {
     match paddle.effects.iter_mut().find(|effect| effect.kind == kind) {
-        Some(effect) => effect.ticks = EFFECT_TICKS,
+        Some(effect) => effect.ticks = config.effect_ticks,
         None => paddle.effects.push(ActiveEffect {
             kind,
-            ticks: EFFECT_TICKS,
+            ticks: config.effect_ticks,
         }),
     }
     paddle.height = live_height(paddle);
 }
 
 /// Curse a paddle: slower and smaller, for the effect duration.
-fn curse(paddle: &mut Paddle) {
-    apply_effect(paddle, PowerUpKind::PaddleSlower);
-    apply_effect(paddle, PowerUpKind::PaddleShorter);
+fn curse(paddle: &mut Paddle, config: &MatchConfig) {
+    apply_effect(paddle, PowerUpKind::PaddleSlower, config);
+    apply_effect(paddle, PowerUpKind::PaddleShorter, config);
 }
 
 /// Age the paddle's effects, drop the expired ones, and refresh the live
@@ -716,8 +802,11 @@ fn rng_unit(seed: &mut u64) -> f64 {
     (rng_step(seed) >> 11) as f64 / (u64::MAX >> 11) as f64
 }
 
-/// A uniform integer in `[lo, hi]`, inclusive.
+/// A uniform integer in `[lo, hi]`, inclusive. The bounds are normalised
+/// first, so a reversed range cannot underflow the span: the generator is
+/// total whatever the state carries.
 fn rng_range(seed: &mut u64, lo: u32, hi: u32) -> u32 {
+    let (lo, hi) = (lo.min(hi), lo.max(hi));
     let span = u64::from(hi) - u64::from(lo) + 1;
     lo + (rng_step(seed) % span) as u32
 }
@@ -949,7 +1038,7 @@ mod tests {
             tick(&mut state, Input::neutral(), Input::neutral());
         }
         assert!(
-            state.power_ups.len() <= MAX_POWER_UPS,
+            (state.power_ups.len() as u32) <= MAX_POWER_UPS,
             "the court never holds more than the cap"
         );
     }
@@ -1115,7 +1204,7 @@ mod tests {
     #[test]
     fn a_wall_stops_the_ball_past_the_paddle() {
         let mut state = playing();
-        apply_effect(&mut state.left_paddle, PowerUpKind::Wall);
+        apply_effect(&mut state.left_paddle, PowerUpKind::Wall, &state.config);
         // The ball travels left past the paddle's plane (the paddle is centred,
         // the ball is low, so no paddle hit) toward the wall behind it.
         state.balls[0].pos = Vec2 { x: 1.4, y: 1.0 };
@@ -1180,7 +1269,11 @@ mod tests {
     #[test]
     fn effects_expire_after_their_duration() {
         let mut state = playing();
-        apply_effect(&mut state.left_paddle, PowerUpKind::PaddleLonger);
+        apply_effect(
+            &mut state.left_paddle,
+            PowerUpKind::PaddleLonger,
+            &state.config,
+        );
         for _ in 0..EFFECT_TICKS {
             tick(&mut state, Input::neutral(), Input::neutral());
         }
@@ -1194,11 +1287,19 @@ mod tests {
     #[test]
     fn re_collecting_refreshes_the_timer() {
         let mut state = playing();
-        apply_effect(&mut state.left_paddle, PowerUpKind::PaddleLonger);
+        apply_effect(
+            &mut state.left_paddle,
+            PowerUpKind::PaddleLonger,
+            &state.config,
+        );
         for _ in 0..EFFECT_TICKS / 2 {
             tick(&mut state, Input::neutral(), Input::neutral());
         }
-        apply_effect(&mut state.left_paddle, PowerUpKind::PaddleLonger);
+        apply_effect(
+            &mut state.left_paddle,
+            PowerUpKind::PaddleLonger,
+            &state.config,
+        );
         for _ in 0..EFFECT_TICKS / 2 {
             tick(&mut state, Input::neutral(), Input::neutral());
         }
@@ -1279,5 +1380,139 @@ mod tests {
         // Zero is xorshift's fixed point; the seed mask must defeat it.
         let state = GameState::with_seed(0);
         assert_ne!(state.spawn_rng, 0, "the seed is masked nonzero");
+    }
+
+    // --- Milestone 7: configurable rules (ADR 0014) ---
+
+    #[test]
+    fn the_default_config_is_the_rules_the_court_always_played() {
+        let config = MatchConfig::default();
+        assert_eq!(config.winning_score, WINNING_SCORE);
+        assert_eq!(config.ball_speed, BALL_SPEED);
+        assert_eq!(config.speed_increment, SPEED_INCREMENT);
+        assert_eq!(config.max_ball_speed, MAX_BALL_SPEED);
+        assert_eq!(config.serve_delay_ticks, SERVE_DELAY_TICKS);
+        assert_eq!(config.spawn_min_ticks, SPAWN_MIN_TICKS);
+        assert_eq!(config.spawn_max_ticks, SPAWN_MAX_TICKS);
+        assert_eq!(config.max_power_ups, MAX_POWER_UPS);
+        assert_eq!(config.power_up_lifetime_ticks, POWERUP_LIFETIME_TICKS);
+        assert_eq!(config.effect_ticks, EFFECT_TICKS);
+        assert_eq!(config.toxic_lifetime_ticks, TOXIC_LIFETIME_TICKS);
+    }
+
+    #[test]
+    fn a_configured_match_is_served_and_won_at_its_own_rules() {
+        let config = MatchConfig {
+            winning_score: 3,
+            ball_speed: 24.0,
+            ..MatchConfig::default()
+        };
+        let mut state = GameState::with_config(config, 7);
+        assert_eq!(state.config.winning_score, 3);
+        state.start(true);
+        assert_eq!(
+            state.balls[0].vel.x, 24.0,
+            "the serve runs at the configured speed"
+        );
+        // Three points end the match at the configured score: the ball exits
+        // left, which scores for the right player.
+        state.score.right = 2;
+        state.balls[0].pos = Vec2 { x: -0.1, y: 1.0 };
+        state.balls[0].vel = Vec2 { x: -24.0, y: 0.0 };
+        tick(&mut state, Input::neutral(), Input::neutral());
+        assert_eq!(state.status, MatchStatus::Finished, "the match ends at 3");
+    }
+
+    #[test]
+    fn the_configured_spawn_window_and_cap_are_honoured() {
+        let config = MatchConfig {
+            spawn_min_ticks: 2,
+            spawn_max_ticks: 2,
+            max_power_ups: 1,
+            ..MatchConfig::default()
+        };
+        let mut state = GameState::with_config(config, 7);
+        assert_eq!(state.spawn_ticks, 2, "the first spawn sits in the window");
+        state.status = MatchStatus::Playing;
+        // Two cadences with a cap of one: the court never exceeds it.
+        for _ in 0..8 {
+            tick(&mut state, Input::neutral(), Input::neutral());
+        }
+        assert_eq!(
+            state.power_ups.len(),
+            1,
+            "the cap holds at the configured maximum"
+        );
+    }
+
+    #[test]
+    fn a_snapshot_without_a_config_parses_as_the_defaults() {
+        // The wire keeps old snapshots parseable: a state serialised before
+        // the config field existed reads back with the default rules.
+        let state = GameState::new();
+        let mut value = serde_json::to_value(&state).expect("serialize");
+        value.as_object_mut().expect("an object").remove("config");
+        let back: GameState = serde_json::from_value(value).expect("deserialize");
+        assert_eq!(back.config, MatchConfig::default());
+    }
+
+    #[test]
+    fn an_absurd_config_is_folded_back_into_playable_bounds() {
+        // Whatever a client sends over the wire, the config that ticks is
+        // always playable: the bounds fold, the spawn window never reverses,
+        // and the speed ceiling never sits below the serve speed.
+        let absurd = MatchConfig {
+            winning_score: 0,
+            ball_speed: -5.0,
+            speed_increment: -1.0,
+            max_ball_speed: 0.0,
+            serve_delay_ticks: u32::MAX,
+            spawn_min_ticks: 900,
+            spawn_max_ticks: 2,
+            max_power_ups: 999,
+            power_up_lifetime_ticks: 0,
+            effect_ticks: 0,
+            toxic_lifetime_ticks: 0,
+        };
+        let config = absurd.sanitized();
+        assert_eq!(config.winning_score, 1);
+        assert!(config.ball_speed >= 1.0);
+        assert_eq!(config.speed_increment, 0.0);
+        assert!(
+            config.max_ball_speed >= config.ball_speed,
+            "the ceiling never sits below the serve speed"
+        );
+        assert_eq!(config.serve_delay_ticks, 3600);
+        assert!(
+            config.spawn_max_ticks >= config.spawn_min_ticks,
+            "the spawn window never reverses"
+        );
+        assert_eq!(config.max_power_ups, 16);
+        assert!(config.power_up_lifetime_ticks >= 1);
+        assert!(config.effect_ticks >= 1);
+        assert!(config.toxic_lifetime_ticks >= 1);
+    }
+
+    #[test]
+    fn a_match_built_from_an_absurd_config_is_still_playable() {
+        // The constructor sanitises on the way in, so even a hand-built
+        // absurd config cannot wedge the tick: the match serves and plays.
+        let absurd = MatchConfig {
+            spawn_min_ticks: 900,
+            spawn_max_ticks: 2,
+            ball_speed: 0.0,
+            ..MatchConfig::default()
+        };
+        let mut state = GameState::with_config(absurd, 7);
+        assert!(
+            state.spawn_ticks >= 1,
+            "the first spawn sits in a sane window"
+        );
+        state.status = MatchStatus::Playing;
+        state.start(true);
+        assert!(
+            state.balls[0].vel.x.abs() >= 1.0,
+            "the serve runs at a sane speed"
+        );
     }
 }

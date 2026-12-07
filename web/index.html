@@ -63,6 +63,52 @@
         pointer-events: none;
         line-height: 1;
       }
+      #settings {
+        position: absolute;
+        top: 2.5rem;
+        right: 0.5rem;
+        display: flex;
+        flex-direction: column;
+        gap: 0.55rem;
+        padding: 0.75rem;
+        min-width: 14rem;
+        background: #111111ee;
+        border: 1px solid #333;
+        border-radius: 6px;
+        font-family: system-ui, sans-serif;
+        font-size: 0.75rem;
+        color: #eaeaea;
+        line-height: 1.4;
+      }
+      #settings label {
+        display: flex;
+        flex-direction: column;
+        gap: 0.15rem;
+      }
+      #settings .row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 0.5rem;
+        flex-direction: row;
+      }
+      #settings input[type="number"],
+      #settings select {
+        font-family: inherit;
+        font-size: inherit;
+        color: inherit;
+        background: #1a1a1a;
+        border: 1px solid #333;
+        border-radius: 4px;
+        padding: 0.2rem 0.4rem;
+      }
+      #settings input[type="range"] {
+        width: 9rem;
+      }
+      #settings output {
+        font-variant-numeric: tabular-nums;
+        opacity: 0.8;
+      }
       #controls {
         position: absolute;
         top: 0.5rem;
@@ -106,8 +152,39 @@
           <option value="medium" selected>Medium</option>
           <option value="hard">Hard</option>
         </select>
+        <button id="mode-settings" type="button" aria-expanded="false">Settings</button>
         <button id="rematch" type="button" hidden>Rematch</button>
         <button id="sound" type="button" aria-pressed="true">Sound: on</button>
+      </div>
+      <div id="settings" hidden>
+        <label class="row">
+          Points to win
+          <input id="set-winning-score" type="number" min="1" max="99" step="1" value="11" />
+        </label>
+        <label>
+          Ball speed <output id="out-ball-speed"></output>
+          <input id="set-ball-speed" type="range" min="8" max="30" step="0.5" value="16" />
+        </label>
+        <label>
+          Rally acceleration <output id="out-speed-increment"></output>
+          <input id="set-speed-increment" type="range" min="0" max="3" step="0.25" value="1" />
+        </label>
+        <label class="row">
+          Drop frequency
+          <select id="set-frequency">
+            <option value="relaxed">Relaxed</option>
+            <option value="normal" selected>Normal</option>
+            <option value="frantic">Frantic</option>
+          </select>
+        </label>
+        <label>
+          Effect duration <output id="out-effect-seconds"></output>
+          <input id="set-effect-seconds" type="range" min="2" max="20" step="0.5" value="8" />
+        </label>
+        <label class="row">
+          Power-ups on court
+          <input id="set-max-power-ups" type="number" min="1" max="8" step="1" value="2" />
+        </label>
       </div>
       <div id="hud-version"></div>
     </div>

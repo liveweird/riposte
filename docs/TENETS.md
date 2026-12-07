@@ -101,3 +101,4 @@ Current ADRs:
 - **0011** — Online vs CPU: the server seats the policy; the local facade steps aside.
 - **0012** — Post-milestone cleanup: dead variants removed, constants generated, naming realigned.
 - **0013** — Power-ups: the court becomes a minefield — eight power-ups, two activation mechanics, seeded spawning.
+- **0014** — Game configuration: the player sets the rules — the config rides the state, sanitised at the door.

@@ -1,4 +1,4 @@
-import type { ClientMessage, Difficulty, GameState, ServerMessage } from "../protocol";
+import type { ClientMessage, Difficulty, GameState, MatchConfig, ServerMessage } from "../protocol";
 
 /** Callbacks invoked as server messages arrive. */
 export interface ConnectionHandlers {
@@ -31,9 +31,10 @@ export class Connection {
     this.#socket?.send(JSON.stringify(message));
   }
 
-  /** Ask to play against the CPU at the given difficulty. */
-  sendJoinCpu(difficulty: Difficulty): void {
-    const message: ClientMessage = { type: "join_cpu", difficulty };
+  /** Ask to play against the CPU at the given difficulty, with the chosen
+   * rules (ADR 0014). */
+  sendJoinCpu(difficulty: Difficulty, config: MatchConfig): void {
+    const message: ClientMessage = { type: "join_cpu", difficulty, config };
     this.#socket?.send(JSON.stringify(message));
   }
 
