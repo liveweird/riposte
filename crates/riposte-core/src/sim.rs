@@ -5,8 +5,8 @@
 
 use crate::input::Input;
 use crate::state::{
-    ActiveEffect, Ball, GameState, MatchConfig, MatchStatus, Paddle, PowerUp, PowerUpKind, Score,
-    Vec2,
+    ActiveEffect, Ball, Brick, GameState, MatchConfig, MatchStatus, Paddle, PowerUp, PowerUpKind,
+    Score, Vec2,
 };
 
 /// Simulation ticks per second.
@@ -102,6 +102,11 @@ const CATCH_EPSILON: f64 = 0.001;
 /// rate, enough to bend a rally visibly without teleporting the ball (ADR
 /// 0017).
 const MAGNET_FORCE: f64 = 15.0;
+/// A brick's width and height, in court units (ADR 0018). The renderer draws
+/// each brick from the dimensions the snapshot carries, so these only shape
+/// the wall the simulation lays.
+const BRICK_WIDTH: f64 = 1.4;
+const BRICK_HEIGHT: f64 = 1.5;
 
 impl Default for MatchConfig {
     /// The defaults are the constants above — one source of truth: a match
@@ -231,6 +236,7 @@ impl GameState {
                 vel: Vec2 { x: 0.0, y: 0.0 },
                 toxic_ticks: 0,
             }],
+            bricks: brick_wall(),
             left_paddle: centred_paddle(),
             right_paddle: centred_paddle(),
             score: Score { left: 0, right: 0 },
@@ -281,6 +287,37 @@ fn centred_paddle() -> Paddle {
         height: PADDLE_HEIGHT,
         effects: Vec::new(),
     }
+}
+
+/// Lay out the brick wall (ADR 0018): two columns of bricks standing on the
+/// centre line, the serve corridor open between them. The wall is laid once at
+/// match start and erodes brick by brick as the rally breaks it; a destroyed
+/// brick leaves the court for the rest of the match.
+///
+/// The wall leaves a unit of court clear of each wall and stands the serve
+/// corridor two units above and below the centre, so the serve — fired from
+/// the centre — passes straight through the open band.
+fn brick_wall() -> Vec<Brick> {
+    let margin = 1.0;
+    let corridor = 2.0;
+    let mut bricks = Vec::new();
+    for (lo, hi) in [
+        (margin, COURT_HEIGHT / 2.0 - corridor),
+        (COURT_HEIGHT / 2.0 + corridor, COURT_HEIGHT - margin),
+    ] {
+        let count = ((hi - lo) / BRICK_HEIGHT).round() as usize;
+        for row in 0..count {
+            bricks.push(Brick {
+                pos: Vec2 {
+                    x: COURT_WIDTH / 2.0,
+                    y: lo + BRICK_HEIGHT / 2.0 + row as f64 * BRICK_HEIGHT,
+                },
+                width: BRICK_WIDTH,
+                height: BRICK_HEIGHT,
+            });
+        }
+    }
+    bricks
 }
 
 /// Advance the simulation by exactly one tick.
@@ -348,11 +385,12 @@ fn move_balls(state: &mut GameState, dt: f64) {
     check_scores(state);
 }
 
-/// Integrate one tick of ball physics. The balls, paddles, and walls are
-/// disjoint fields, so the borrows do not overlap.
+/// Integrate one tick of ball physics. The balls, paddles, walls, and bricks
+/// are disjoint fields, so the borrows do not overlap.
 fn move_every_ball(state: &mut GameState, dt: f64) {
     let GameState {
         balls,
+        bricks,
         left_paddle,
         right_paddle,
         config,
@@ -364,6 +402,7 @@ fn move_every_ball(state: &mut GameState, dt: f64) {
         bounce_walls(ball);
         bounce_paddles(left_paddle, right_paddle, ball, config);
         bounce_power_up_walls(left_paddle, right_paddle, ball);
+        bounce_bricks(bricks, ball);
     }
 }
 
@@ -591,6 +630,100 @@ fn has_wall(paddle: &Paddle) -> bool {
         .any(|effect| effect.kind == PowerUpKind::Wall)
 }
 
+/// Resolve the ball against the brick wall: the first standing brick the ball
+/// overlaps is destroyed, and the ball reflects off the face it struck and is
+/// seated one radius clear of it (ADR 0018). Bricks are visited in list
+/// order, so the resolution is deterministic; a ball ploughing the wall at
+/// speed breaks one brick per tick.
+fn bounce_bricks(bricks: &mut Vec<Brick>, ball: &mut Ball) {
+    let Some(index) = bricks.iter().position(|brick| {
+        let nearest = nearest_point_on_brick(brick, ball.pos);
+        (ball.pos.x - nearest.x).hypot(ball.pos.y - nearest.y) < BALL_RADIUS
+    }) else {
+        return;
+    };
+    let brick = bricks.remove(index);
+    let nearest = nearest_point_on_brick(&brick, ball.pos);
+    // The normal runs from the brick to the ball: from the nearest point on
+    // the brick to the ball's centre. When the centre sits inside the brick —
+    // a fast ball can cross a face in a single tick — the normal is the face
+    // the centre penetrates least, so the resolution stays deterministic and
+    // never divides by zero.
+    let dx = ball.pos.x - nearest.x;
+    let dy = ball.pos.y - nearest.y;
+    let dist = dx.hypot(dy);
+    let (nx, ny) = if dist > 0.0 {
+        (dx / dist, dy / dist)
+    } else {
+        least_penetrated_face(&brick, ball.pos)
+    };
+    // Reflect the velocity's component along the normal, but only when the
+    // ball was approaching: a ball already leaving keeps its path.
+    let along = ball.vel.x * nx + ball.vel.y * ny;
+    if along < 0.0 {
+        ball.vel.x -= 2.0 * along * nx;
+        ball.vel.y -= 2.0 * along * ny;
+    }
+    // Seat the ball one radius clear of the brick along the normal, so it
+    // leaves the tick resting on the face it struck, never inside it.
+    let surface = if dist > 0.0 {
+        nearest
+    } else {
+        // The centre sat inside: the surface point is the ball's position
+        // projected onto the face it is pushed out through.
+        Vec2 {
+            x: if nx < 0.0 {
+                brick.pos.x - brick.width / 2.0
+            } else if nx > 0.0 {
+                brick.pos.x + brick.width / 2.0
+            } else {
+                ball.pos.x
+            },
+            y: if ny < 0.0 {
+                brick.pos.y - brick.height / 2.0
+            } else if ny > 0.0 {
+                brick.pos.y + brick.height / 2.0
+            } else {
+                ball.pos.y
+            },
+        }
+    };
+    ball.pos.x = surface.x + nx * BALL_RADIUS;
+    ball.pos.y = surface.y + ny * BALL_RADIUS;
+}
+
+/// The point on a brick's surface nearest to `pos`.
+fn nearest_point_on_brick(brick: &Brick, pos: Vec2) -> Vec2 {
+    Vec2 {
+        x: pos.x.clamp(
+            brick.pos.x - brick.width / 2.0,
+            brick.pos.x + brick.width / 2.0,
+        ),
+        y: pos.y.clamp(
+            brick.pos.y - brick.height / 2.0,
+            brick.pos.y + brick.height / 2.0,
+        ),
+    }
+}
+
+/// The unit normal of the face an interior point penetrates least — the face
+/// the point is nearest to push out through.
+fn least_penetrated_face(brick: &Brick, pos: Vec2) -> (f64, f64) {
+    let left = pos.x - (brick.pos.x - brick.width / 2.0);
+    let right = (brick.pos.x + brick.width / 2.0) - pos.x;
+    let bottom = pos.y - (brick.pos.y - brick.height / 2.0);
+    let top = (brick.pos.y + brick.height / 2.0) - pos.y;
+    if left <= right && left <= bottom && left <= top {
+        (-1.0, 0.0)
+    } else if right <= bottom && right <= top {
+        (1.0, 0.0)
+    } else if bottom <= top {
+        (0.0, -1.0)
+    } else {
+        (0.0, 1.0)
+    }
+}
+
 /// Resolve ball exits. A ball that leaves the court is gone; only the last
 /// ball's exit scores, so earlier exits vanish with no point (ADR 0013).
 fn check_scores(state: &mut GameState) {
@@ -691,10 +824,11 @@ fn waste_docked_power_ups(state: &mut GameState) {
 }
 
 /// Place a new power-up on the court: a random kind at a random middle-band
-/// position, at least [`MIN_SPAWN_DISTANCE`] from the others.
+/// position, at least [`MIN_SPAWN_DISTANCE`] from the others and clear of the
+/// brick wall.
 fn spawn_power_up(state: &mut GameState) {
     let kind = spawn_kind(&mut state.spawn_rng);
-    let pos = spawn_position(&state.power_ups, &mut state.spawn_rng);
+    let pos = spawn_position(&state.power_ups, &state.bricks, &mut state.spawn_rng);
     state.power_ups.push(PowerUp {
         kind,
         pos,
@@ -720,8 +854,9 @@ fn spawn_kind(seed: &mut u64) -> PowerUpKind {
 }
 
 /// Pick a spawn position in the middle band, retrying to keep it at least
-/// [`MIN_SPAWN_DISTANCE`] from the power-ups already on court.
-fn spawn_position(existing: &[PowerUp], seed: &mut u64) -> Vec2 {
+/// [`MIN_SPAWN_DISTANCE`] from the power-ups already on court and clear of the
+/// brick wall, so no drop ever hides inside a brick.
+fn spawn_position(existing: &[PowerUp], bricks: &[Brick], seed: &mut u64) -> Vec2 {
     let mut candidate = Vec2 {
         x: SPAWN_X_MIN,
         y: SPAWN_Y_MIN,
@@ -734,7 +869,11 @@ fn spawn_position(existing: &[PowerUp], seed: &mut u64) -> Vec2 {
         let far_enough = existing.iter().all(|other| {
             (other.pos.x - candidate.x).hypot(other.pos.y - candidate.y) >= MIN_SPAWN_DISTANCE
         });
-        if far_enough {
+        let clear_of_bricks = bricks.iter().all(|brick| {
+            (candidate.x - brick.pos.x).abs() >= brick.width / 2.0 + POWERUP_RADIUS
+                || (candidate.y - brick.pos.y).abs() >= brick.height / 2.0 + POWERUP_RADIUS
+        });
+        if far_enough && clear_of_bricks {
             break;
         }
     }
@@ -1974,5 +2113,130 @@ mod tests {
             state.balls[0].vel.x.abs() >= 1.0,
             "the serve runs at a sane speed"
         );
+    }
+
+    // --- bricks (ADR 0018) ---
+
+    #[test]
+    fn the_wall_stands_on_the_centre_line_with_the_corridor_open() {
+        let state = GameState::new();
+        assert_eq!(state.bricks.len(), 8, "two columns of four");
+        let mut below = 0;
+        let mut above = 0;
+        for brick in &state.bricks {
+            assert!(
+                near(brick.pos.x, COURT_WIDTH / 2.0),
+                "the wall stands on the centre line"
+            );
+            assert!(
+                (brick.pos.y - COURT_HEIGHT / 2.0).abs() > 2.0,
+                "the serve corridor stays open"
+            );
+            if brick.pos.y < COURT_HEIGHT / 2.0 {
+                below += 1;
+            } else {
+                above += 1;
+            }
+        }
+        assert_eq!(below, 4, "four bricks below the corridor");
+        assert_eq!(above, 4, "four bricks above the corridor");
+    }
+
+    #[test]
+    fn a_ball_bounces_off_a_brick_and_destroys_it() {
+        let mut state = playing();
+        // The lowest brick stands at the bottom of the lower column; the ball
+        // travels right at its height and strikes its left face.
+        state.balls[0].pos = Vec2 { x: 14.8, y: 1.75 };
+        state.balls[0].vel = Vec2 {
+            x: BALL_SPEED,
+            y: 0.0,
+        };
+        tick(&mut state, Input::neutral(), Input::neutral());
+        assert_eq!(state.bricks.len(), 7, "the struck brick is destroyed");
+        assert!(
+            near(state.balls[0].vel.x, -BALL_SPEED),
+            "the ball is reflected back"
+        );
+        assert!(
+            near(state.balls[0].vel.y, 0.0),
+            "its sideways course is kept"
+        );
+        assert!(
+            near(
+                state.balls[0].pos.x,
+                COURT_WIDTH / 2.0 - BRICK_WIDTH / 2.0 - BALL_RADIUS
+            ),
+            "the ball is seated one radius clear of the wall"
+        );
+    }
+
+    #[test]
+    fn the_serve_passes_straight_through_the_corridor() {
+        let mut state = playing();
+        // The ball is served from the centre, level with the open corridor, so
+        // it crosses the centre line without touching the wall.
+        state.balls[0].pos = centre();
+        state.balls[0].vel = Vec2 {
+            x: BALL_SPEED,
+            y: 0.0,
+        };
+        for _ in 0..30 {
+            tick(&mut state, Input::neutral(), Input::neutral());
+        }
+        assert_eq!(state.bricks.len(), 8, "the corridor lets the serve through");
+    }
+
+    #[test]
+    fn a_point_leaves_the_wall_eroded() {
+        let mut state = playing();
+        // Break one brick, then score a point: the point clears the court but
+        // not the wall — the broken brick stays broken for the rest of the match.
+        state.balls[0].pos = Vec2 { x: 14.8, y: 1.75 };
+        state.balls[0].vel = Vec2 {
+            x: BALL_SPEED,
+            y: 0.0,
+        };
+        tick(&mut state, Input::neutral(), Input::neutral());
+        assert_eq!(state.bricks.len(), 7, "one brick is broken");
+        state.balls[0].pos = Vec2 { x: -0.1, y: 1.0 };
+        state.balls[0].vel = Vec2 {
+            x: -BALL_SPEED,
+            y: 0.0,
+        };
+        tick(&mut state, Input::neutral(), Input::neutral());
+        assert_eq!(state.score.right, 1, "the point is scored");
+        assert_eq!(state.bricks.len(), 7, "the broken brick stays broken");
+    }
+
+    #[test]
+    fn a_brick_struck_at_a_joint_destroys_exactly_one() {
+        let mut state = playing();
+        // The joint between the first two bricks of the lower column sits at
+        // y = 2.5: a ball centred there overlaps both, and the resolution breaks
+        // the first in list order and leaves the other standing — a collision
+        // never takes the whole wall with it.
+        state.balls[0].pos = Vec2 {
+            x: COURT_WIDTH / 2.0,
+            y: 2.5,
+        };
+        state.balls[0].vel = Vec2 { x: 0.0, y: 0.0 };
+        tick(&mut state, Input::neutral(), Input::neutral());
+        assert_eq!(state.bricks.len(), 7, "exactly one brick is destroyed");
+    }
+
+    #[test]
+    fn a_spawn_never_hides_inside_a_brick() {
+        let bricks = brick_wall();
+        let existing: Vec<PowerUp> = Vec::new();
+        for seed in 1..=100u64 {
+            let mut rng = seed;
+            let pos = spawn_position(&existing, &bricks, &mut rng);
+            let clear = bricks.iter().all(|brick| {
+                (pos.x - brick.pos.x).abs() >= brick.width / 2.0 + POWERUP_RADIUS
+                    || (pos.y - brick.pos.y).abs() >= brick.height / 2.0 + POWERUP_RADIUS
+            });
+            assert!(clear, "seed {seed} spawned a power-up inside a brick");
+        }
     }
 }

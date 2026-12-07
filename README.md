@@ -25,6 +25,9 @@ in the browser.
 > Magnets bend the rally: a field pulls the ball toward the paddle or pushes
 > it away, drawn at exactly the reach the simulation ticks
 > ([ADR 0017](docs/adr/0017-magnets.md)).
+> Bricks stand in the court's centre: the ball bounces off them and breaks
+> them down, and the wall the rally leaves erodes for the match
+> ([ADR 0018](docs/adr/0018-bricks.md)).
 
 Two paddles, one ball, first to 11. Play online, hotseat, or against the CPU
 — on a 3D court that keeps growing.

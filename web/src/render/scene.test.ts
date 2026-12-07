@@ -279,6 +279,50 @@ describe("GameScene", () => {
     expect(scene.leftMagnet.visible).toBe(false);
   });
 
+  it("places one block per standing brick, scaled to the snapshot", () => {
+    const scene = new GameScene(ASPECT);
+    scene.sync(
+      matchState({
+        bricks: [
+          { pos: { x: 16, y: 6.25 }, width: 1.4, height: 1.5 },
+          { pos: { x: 16, y: 11.75 }, width: 1.4, height: 1.5 },
+        ],
+      }),
+      new Effects(),
+    );
+    expect(scene.bricks).toHaveLength(2);
+    expect(scene.bricks[0].position.x).toBeCloseTo(16 - COURT_WIDTH / 2);
+    expect(scene.bricks[0].position.y).toBeCloseTo(6.25 - COURT_HEIGHT / 2);
+    // The block is drawn at the size the snapshot carries, so the wall the
+    // player sees is exactly the wall the simulation ticks.
+    expect(scene.bricks[0].scale.x).toBeCloseTo(1.4);
+    expect(scene.bricks[0].scale.y).toBeCloseTo(1.5);
+    expect(scene.bricks[0].visible).toBe(true);
+  });
+
+  it("hides the surplus as the wall erodes", () => {
+    const scene = new GameScene(ASPECT);
+    const full = Array.from({ length: 8 }, (_, row) => ({
+      pos: { x: 16, y: 1.75 + row * 1.5 },
+      width: 1.4,
+      height: 1.5,
+    }));
+    scene.sync(matchState({ bricks: full }), new Effects());
+    expect(scene.bricks).toHaveLength(8);
+    expect(scene.bricks.every((brick) => brick.visible)).toBe(true);
+    // Erode to three: the pool stays, the surplus hides.
+    scene.sync(matchState({ bricks: full.slice(0, 3) }), new Effects());
+    expect(scene.bricks).toHaveLength(8);
+    expect(scene.bricks.slice(0, 3).every((brick) => brick.visible)).toBe(true);
+    expect(scene.bricks.slice(3).every((brick) => !brick.visible)).toBe(true);
+  });
+
+  it("draws no bricks for an empty wall", () => {
+    const scene = new GameScene(ASPECT);
+    scene.sync(matchState({ bricks: [] }), new Effects());
+    expect(scene.bricks).toHaveLength(0);
+  });
+
   it("pulses the toxic ball and resets an ordinary one", () => {
     const scene = new GameScene(ASPECT);
     scene.sync(

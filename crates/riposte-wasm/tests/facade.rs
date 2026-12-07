@@ -57,6 +57,7 @@ fn state_json_matches_the_server_snapshot_shape() {
         keys,
         [
             "balls",
+            "bricks",
             "config",
             "left_paddle",
             "power_ups",
@@ -74,6 +75,7 @@ fn state_json_matches_the_server_snapshot_shape() {
     assert!(value["balls"][0]["pos"].is_object());
     assert!(value["balls"][0]["vel"].is_object());
     assert!(value["balls"][0]["toxic_ticks"].is_number());
+    assert!(value["bricks"].is_array());
     assert!(value["left_paddle"]["y"].is_number());
     assert!(value["left_paddle"]["height"].is_number());
     assert!(value["left_paddle"]["effects"].is_array());

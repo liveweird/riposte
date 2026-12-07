@@ -13,6 +13,7 @@ export function matchState(overrides: Partial<GameState> = {}): GameState {
     tick: 0,
     status: "Playing",
     balls: [{ pos: { x: 16, y: 9 }, vel: { x: 0, y: 0 }, toxic_ticks: 0 }],
+    bricks: [],
     left_paddle: { y: 9, height: PADDLE_HEIGHT, effects: [] },
     right_paddle: { y: 9, height: PADDLE_HEIGHT, effects: [] },
     score: { left: 0, right: 0 },

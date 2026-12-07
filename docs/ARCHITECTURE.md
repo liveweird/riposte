@@ -178,3 +178,7 @@ the core to fixed-point integers — the public contract and API stay the same.
   toward its paddle or pushes it away, the fields sum and the speed ceiling
   holds, and the renderer draws the reach the simulation ticks
   ([ADR 0017](./adr/0017-magnets.md)).
+- **11 — bricks:** done — the court gains a third kind of object: bricks stand
+  in the centre, the ball bounces off them and breaks them down, and the wall
+  the rally leaves erodes for the match
+  ([ADR 0018](./adr/0018-bricks.md)).

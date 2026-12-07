@@ -26,6 +26,19 @@ pub struct Ball {
     pub toxic_ticks: u32,
 }
 
+/// A brick in the court's central section (ADR 0018): an axis-aligned block
+/// the ball bounces off and destroys. Only living bricks travel — a destroyed
+/// brick leaves the list, so the snapshot carries exactly what the court shows.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, TS)]
+pub struct Brick {
+    /// The brick's centre.
+    pub pos: Vec2,
+    /// The brick's full width.
+    pub width: f64,
+    /// The brick's full height.
+    pub height: f64,
+}
+
 /// A vertical paddle, identified by the y-coordinate of its centre.
 ///
 /// `height` is the paddle's live height — the base height scaled by whichever
@@ -150,6 +163,14 @@ pub struct GameState {
     /// Every ball on the court. A rally usually carries one; extra-ball and the
     /// toxic ball add more (ADR 0013).
     pub balls: Vec<Ball>,
+    /// The bricks standing in the court's central section (ADR 0018): an
+    /// Arkanoid-style wall the ball bounces off and destroys. The wall is laid
+    /// once when the match is built and erodes brick by brick as the rally
+    /// breaks it. `serde(default)` keeps snapshots from before bricks existed
+    /// parseable: a missing field means no bricks, which is what those matches
+    /// had anyway.
+    #[serde(default)]
+    pub bricks: Vec<Brick>,
     pub left_paddle: Paddle,
     pub right_paddle: Paddle,
     pub score: Score,

@@ -51,6 +51,21 @@ export type Ball = {
   toxic_ticks: number;
 };
 
+export type Brick = {
+  /**
+   * The brick's centre.
+   */
+  pos: Vec2;
+  /**
+   * The brick's full width.
+   */
+  width: number;
+  /**
+   * The brick's full height.
+   */
+  height: number;
+};
+
 export type Paddle = {
   y: number;
   /**
@@ -122,6 +137,15 @@ export type GameState = {
    * toxic ball add more (ADR 0013).
    */
   balls: Array<Ball>;
+  /**
+   * The bricks standing in the court's central section (ADR 0018): an
+   * Arkanoid-style wall the ball bounces off and destroys. The wall is laid
+   * once when the match is built and erodes brick by brick as the rally
+   * breaks it. `serde(default)` keeps snapshots from before bricks existed
+   * parseable: a missing field means no bricks, which is what those matches
+   * had anyway.
+   */
+  bricks: Array<Brick>;
   left_paddle: Paddle;
   right_paddle: Paddle;
   score: Score;

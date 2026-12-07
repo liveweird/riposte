@@ -178,6 +178,7 @@ async function main() {
   ready(bob);
   const playing = await nextMessage(alice, isPlaying, "match start");
   check(playing.state.balls[0].vel.x > 0, "serve goes toward the second ready paddle");
+  check(playing.state.bricks.length === 8, "the brick wall stands at match start");
 
   // Input from player 1 moves the left paddle; player 2 sees it too.
   send(alice, { type: "input", up: true, down: false });

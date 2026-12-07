@@ -94,6 +94,12 @@ const POWERUP_WALL_COLOR = 0x8fb7dd;
 const MAGNET_OPACITY_MIN = 0.1;
 const MAGNET_OPACITY_SPAN = 0.12;
 const MAGNET_PULSE_RATE = 0.18;
+// The brick wall (ADR 0018): warm clay blocks standing in the court's middle,
+// which the ball bounces off and destroys. Each block is drawn at the size the
+// snapshot carries, so the wall the player sees is exactly the wall the
+// simulation ticks.
+const BRICK_COLOR = 0xc0765a;
+const BRICK_DEPTH = 1.0;
 
 /** The look a paddle wears while its effects run: pure data, so the tests
  * pin it without a scene. */
@@ -189,6 +195,7 @@ export class GameScene {
   readonly rightPaddle: THREE.Mesh;
   readonly balls: THREE.Mesh[] = [];
   readonly powerUps: THREE.Mesh[] = [];
+  readonly bricks: THREE.Mesh[] = [];
   readonly drips: THREE.Mesh[] = [];
   readonly leftWall: THREE.Mesh;
   readonly rightWall: THREE.Mesh;
@@ -198,6 +205,7 @@ export class GameScene {
   readonly particles: THREE.Points;
   #ballLight: THREE.PointLight;
   #ballGeometry: THREE.SphereGeometry;
+  #brickGeometry: THREE.BoxGeometry;
   #cameraBase: THREE.Vector3;
 
   constructor(aspect: number) {
@@ -235,6 +243,9 @@ export class GameScene {
     // One ball mesh per ball on court; each owns its material so the toxic
     // tint never leaks between balls.
     this.#ballGeometry = new THREE.SphereGeometry(BALL_RADIUS, 24, 16);
+    // A unit block each brick is scaled to: the snapshot carries the size, so
+    // one geometry serves every brick (ADR 0018).
+    this.#brickGeometry = new THREE.BoxGeometry(1, 1, 1);
     // The power-up walls stand behind each paddle's plane, rising exactly
     // while that paddle carries the wall effect (ADR 0013).
     this.leftWall = this.#powerUpWall();
@@ -283,6 +294,7 @@ export class GameScene {
 
     this.#syncBalls(state, offsetX, offsetY);
     this.#syncPowerUps(state, offsetX, offsetY);
+    this.#syncBricks(state, offsetX, offsetY);
     this.#syncDrips(state, offsetX, offsetY);
     this.#syncWalls(state);
     this.#syncMagnets(state, offsetX, offsetY);
@@ -397,6 +409,32 @@ export class GameScene {
     });
     for (let i = state.power_ups.length; i < this.powerUps.length; i += 1) {
       this.powerUps[i].visible = false;
+    }
+  }
+
+  /** Place one mesh per standing brick: a block scaled to the dimensions the
+   * snapshot carries, so the renderer draws exactly the wall the sim ticks
+   * (ADR 0018). The pool grows on demand and hides its surplus, so an eroded
+   * wall simply hides the meshes it no longer needs. */
+  #syncBricks(state: GameState, offsetX: number, offsetY: number): void {
+    while (this.bricks.length < state.bricks.length) {
+      const mesh = new THREE.Mesh(
+        this.#brickGeometry,
+        new THREE.MeshStandardMaterial({ roughness: 0.6, metalness: 0.05 }),
+      );
+      mesh.castShadow = true;
+      this.bricks.push(mesh);
+      this.scene.add(mesh);
+    }
+    state.bricks.forEach((brick, i) => {
+      const mesh = this.bricks[i];
+      mesh.visible = true;
+      mesh.position.set(brick.pos.x - offsetX, brick.pos.y - offsetY, BRICK_DEPTH / 2);
+      mesh.scale.set(brick.width, brick.height, BRICK_DEPTH);
+      (mesh.material as THREE.MeshStandardMaterial).color.setHex(BRICK_COLOR);
+    });
+    for (let i = state.bricks.length; i < this.bricks.length; i += 1) {
+      this.bricks[i].visible = false;
     }
   }
 
