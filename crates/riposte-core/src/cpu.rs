@@ -77,17 +77,17 @@ impl Difficulty {
         match self {
             Self::Easy => Tuning {
                 reaction_ticks: 30,
-                aim_error: 2.2,
+                aim_error: 4.5,
                 powerup_sense: PowerupSense::Blind,
             },
             Self::Medium => Tuning {
                 reaction_ticks: 15,
-                aim_error: 1.0,
+                aim_error: 3.5,
                 powerup_sense: PowerupSense::Wary,
             },
             Self::Hard => Tuning {
                 reaction_ticks: 4,
-                aim_error: 0.4,
+                aim_error: 0.5,
                 powerup_sense: PowerupSense::Hunting,
             },
         }
@@ -318,13 +318,25 @@ fn intercept_y(ball: &Ball) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::sim::{POWERUP_LIFETIME_TICKS, tick};
+    use crate::sim::{PADDLE_HEIGHT, POWERUP_LIFETIME_TICKS, tick};
     use crate::state::{MatchStatus, PowerUpKind, Vec2};
 
     fn playing() -> GameState {
         let mut state = GameState::new();
         state.status = MatchStatus::Playing;
         state
+    }
+
+    #[test]
+    fn the_fallible_tiers_can_geometrically_miss() {
+        // A miss needs the aim error to push the paddle more than half a
+        // paddle-height off the ball's intercept; below that the paddle's
+        // extent always covers the ball and the tier can never concede to
+        // aim alone. Easy and Medium must be fallible; Hard stays sharp.
+        let half = PADDLE_HEIGHT / 2.0;
+        assert!(Difficulty::Easy.tuning().aim_error > half);
+        assert!(Difficulty::Medium.tuning().aim_error > half);
+        assert!(Difficulty::Hard.tuning().aim_error < half);
     }
 
     #[test]

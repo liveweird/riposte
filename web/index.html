@@ -63,7 +63,9 @@
         pointer-events: none;
         line-height: 1;
       }
-      #settings {
+      /* :not([hidden]) so the UA's [hidden] rule wins when the attribute is
+         set — an author display rule would otherwise keep the panel up. */
+      #settings:not([hidden]) {
         position: absolute;
         top: 2.5rem;
         right: 0.5rem;
@@ -133,7 +135,7 @@
         color: #111;
         border-color: #eaeaea;
       }
-      #online {
+      #online:not([hidden]) {
         position: absolute;
         top: 50%;
         left: 50%;
@@ -152,7 +154,7 @@
         line-height: 1.4;
         text-align: center;
       }
-      #online-ask {
+      #online-ask:not([hidden]) {
         display: flex;
         align-items: center;
         gap: 0.5rem;
