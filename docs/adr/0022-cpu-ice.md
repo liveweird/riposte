@@ -14,15 +14,17 @@ touching the ice and asked for it to wield the mechanic too.
 
 ## Decision
 
-### The sense decides, and the sense now sees the ice
+### The sense decides the chase; the spend is open to every tier
 
 The CPU's tier sense — blind, wary, hunting — already decided how it treated the
 power-ups drifting toward its plane (ADR 0013). That sense now also sees buff
-pickups: the drop the CPU chases is one thing, a power-up or a buff alike, so
-the bank is governed by the same vocabulary as the chase. The easiest tier stays
-blind to the ice and never spends it; the middle tier is wary and the hardest
-hunts, exactly as with the power-ups. The tiers keep their meaning — the easy
-CPU is still the passive, beatable one.
+pickups: the drop the CPU chases is one thing, a power-up or a buff alike. The
+sense still decides the chase — the easiest tier stays passive and does not go
+out of its way for the ice, the middle tier is wary, the hardest hunts, exactly
+as with the power-ups. But the spend is open to every tier: ice a CPU holds is
+its to spend when the rally turns, whatever the sense. The tiers keep their
+meaning — the easy CPU is still the passive, beatable one, and it rarely holds
+ice.
 
 ### The spend is an offensive moment
 
@@ -53,24 +55,26 @@ the generated contract is byte-identical.
 
 - The CPU is a fuller opponent: it banks the ice and spends it when the rally
   turns on it, so the mechanic reads on both sides of the net.
-- The tiers keep their meaning — the easy CPU stays passive and beatable, the
-  hard CPU wields the ice.
+- The tiers keep their meaning — the easy CPU stays passive in the chase and
+  beatable, while every CPU spends the ice it holds.
 - The spend is deterministic and tested: the same seed replays the same match,
   and the policy's tests pin the trigger, the gating, the cadence, and the bank.
 
 ### Negative / accepted costs
 
-- The easy CPU never uses the ice, so an easy match still plays the human-only
-  rule; that is the tier's point, and widening it is a one-line change.
+- The easy CPU rarely holds ice — it does not go out of its way for a pickup —
+  so the widened spend bites little on the easy tier; it spends only when a
+  pickup happens to drift into its path. That is still the tier's point.
 - The spend is a gamble: the icicle takes about a second to land, so a fast ball
   can reach the human before the freeze does. The CPU reads the moment, not the
   icicle's flight.
 
 ## Alternatives considered
 
-- **The CPU spending on every difficulty** — rejected: the easy tier is the
-  beatable, passive one, and handing it a point-winning weapon would blunt the
-  tiers. Widening it is a one-line change if the player prefers.
+- **The chase open to every tier** — rejected: the easy tier is the beatable,
+  passive one, and handing it a drop-hunting sense would blunt the tiers. The
+  player instead widened the *spend* — ice an easy CPU holds is its to spend —
+  which keeps the easy CPU passive while letting it wield the ice it catches.
 - **Spending with no cadence** — rejected: the press edge paces one spend per
   press, but the cooldown is what keeps the CPU from reading as a machine
   emptying its inventory in a burst.

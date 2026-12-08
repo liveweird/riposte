@@ -200,18 +200,12 @@ impl Cpu {
         input
     }
 
-    /// Whether the CPU should spend a freeze this tick: its sense permits, it
-    /// holds one, and a ball is closing on the human's plane. The blind tier
-    /// never spends; the wary and hunting tiers spend when the rally turns on
-    /// it (ADR 0022).
+    /// Whether the CPU should spend a freeze this tick: it holds one and a ball
+    /// is closing on the human's plane. Every tier spends what it holds — the
+    /// sense gates the chase, not the spend (ADR 0022).
     fn spends_ice(&self, state: &GameState) -> bool {
-        match self.tuning.powerup_sense {
-            PowerupSense::Blind => false,
-            PowerupSense::Wary | PowerupSense::Hunting => {
-                state.right_paddle.buffs.contains(&BuffKind::Freeze)
-                    && state.balls.iter().any(|ball| ball.vel.x < 0.0)
-            }
-        }
+        state.right_paddle.buffs.contains(&BuffKind::Freeze)
+            && state.balls.iter().any(|ball| ball.vel.x < 0.0)
     }
 
     /// The drop's demand on the paddle, if this tier's sense acts on the drop
@@ -749,14 +743,17 @@ mod tests {
     }
 
     #[test]
-    fn the_blind_tier_never_spends_its_ice() {
+    fn the_blind_tier_spends_the_ice_it_holds() {
+        // The spend is open to every tier: the easy CPU does not go out of its
+        // way for the ice, but ice it holds is its to spend when the rally
+        // turns on the human.
         let mut state = playing();
         state.right_paddle.buffs.push(BuffKind::Freeze);
         state.balls[0].pos = Vec2 { x: 20.0, y: 9.0 };
         state.balls[0].vel = Vec2 { x: -16.0, y: 0.0 };
         let mut cpu = Cpu::new(Difficulty::Easy, 42);
         let input = cpu.input(&state);
-        assert!(!input.action, "the blind tier never spends");
+        assert!(input.action, "the blind tier spends the ice it holds");
     }
 
     #[test]
