@@ -155,6 +155,11 @@ async function main() {
     "snapshot carries the milestone-12 ball spin",
   );
   check(
+    Array.isArray(snapshot.state.bricks) &&
+      typeof snapshot.state.brick_wave_ticks === "number",
+    "snapshot carries the brick-wave state shape",
+  );
+  check(
     Array.isArray(snapshot.state.icicles) &&
       Array.isArray(snapshot.state.buff_pickups) &&
       typeof snapshot.state.buff_spawn_ticks === "number" &&
@@ -195,7 +200,10 @@ async function main() {
   ready(bob);
   const playing = await nextMessage(alice, isPlaying, "match start");
   check(playing.state.balls[0].vel.x > 0, "serve goes toward the second ready paddle");
-  check(playing.state.bricks.length === 8, "the brick wall stands at match start");
+  check(
+    playing.state.bricks.length === 0,
+    "the court starts with no bricks — the waves build the field",
+  );
 
   // Input from player 1 moves the left paddle; player 2 sees it too.
   send(alice, { type: "input", up: true, down: false, action: false });

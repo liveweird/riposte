@@ -113,3 +113,4 @@ Current ADRs:
 - **0023** — The shelf grows: rapid, shield, nitro, and fireball join the bank — first-in first-out spend; a fireball's landing wins the point.
 - **0024** — The CPU wields the shelf: every tier spends the buffs it holds, each at its own moment — the front of the bank decides what, the moment decides when.
 - **0025** — The magnets leave the paddle: a caught magnet deploys a floating object at the court's centre, bending every ball within its reach until it fades — the fields sum and cancel, and the point clears them.
+- **0026** — The bricks wave in: the court starts with no wall; every so often a wave of one to three bricks ghosts in at random central spots, solidifies, and stands until the ball breaks it — the field is rebuilt by waves and eroded by the rally.

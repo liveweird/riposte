@@ -377,8 +377,8 @@ describe("GameScene", () => {
     scene.sync(
       matchState({
         bricks: [
-          { pos: { x: 16, y: 6.25 }, width: 1.4, height: 1.5 },
-          { pos: { x: 16, y: 11.75 }, width: 1.4, height: 1.5 },
+          { pos: { x: 16, y: 6.25 }, width: 1.4, height: 1.5, ghost_ticks: 0 },
+          { pos: { x: 16, y: 11.75 }, width: 1.4, height: 1.5, ghost_ticks: 0 },
         ],
       }),
       new Effects(),
@@ -386,19 +386,40 @@ describe("GameScene", () => {
     expect(scene.bricks).toHaveLength(2);
     expect(scene.bricks[0].position.x).toBeCloseTo(16 - COURT_WIDTH / 2);
     expect(scene.bricks[0].position.y).toBeCloseTo(6.25 - COURT_HEIGHT / 2);
-    // The block is drawn at the size the snapshot carries, so the wall the
-    // player sees is exactly the wall the simulation ticks.
+    // The block is drawn at the size the snapshot carries, so the field the
+    // player sees is exactly the field the simulation ticks.
     expect(scene.bricks[0].scale.x).toBeCloseTo(1.4);
     expect(scene.bricks[0].scale.y).toBeCloseTo(1.5);
     expect(scene.bricks[0].visible).toBe(true);
   });
 
-  it("hides the surplus as the wall erodes", () => {
+  it("draws a ghosting brick translucent and a solid one opaque", () => {
+    const scene = new GameScene(ASPECT);
+    scene.sync(
+      matchState({
+        bricks: [
+          { pos: { x: 16, y: 6.25 }, width: 1.4, height: 1.5, ghost_ticks: 20 },
+          { pos: { x: 16, y: 11.75 }, width: 1.4, height: 1.5, ghost_ticks: 0 },
+        ],
+      }),
+      new Effects(),
+    );
+    // The ghosting brick is not yet solid: translucent. The solid one: opaque.
+    const ghost = scene.bricks[0].material as THREE.MeshStandardMaterial;
+    const solid = scene.bricks[1].material as THREE.MeshStandardMaterial;
+    expect(ghost.transparent).toBe(true);
+    expect(ghost.opacity).toBeLessThan(1);
+    expect(solid.transparent).toBe(false);
+    expect(solid.opacity).toBe(1);
+  });
+
+  it("hides the surplus as the field erodes", () => {
     const scene = new GameScene(ASPECT);
     const full = Array.from({ length: 8 }, (_, row) => ({
       pos: { x: 16, y: 1.75 + row * 1.5 },
       width: 1.4,
       height: 1.5,
+      ghost_ticks: 0,
     }));
     scene.sync(matchState({ bricks: full }), new Effects());
     expect(scene.bricks).toHaveLength(8);
@@ -410,7 +431,7 @@ describe("GameScene", () => {
     expect(scene.bricks.slice(3).every((brick) => !brick.visible)).toBe(true);
   });
 
-  it("draws no bricks for an empty wall", () => {
+  it("draws no bricks for an empty field", () => {
     const scene = new GameScene(ASPECT);
     scene.sync(matchState({ bricks: [] }), new Effects());
     expect(scene.bricks).toHaveLength(0);

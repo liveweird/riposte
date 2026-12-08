@@ -34,6 +34,7 @@ const { calls, FakeGame, setFinished } = vi.hoisted(() => {
         status: finished ? "Finished" : "Playing",
         balls: [{ pos: { x: 16, y: 9 }, vel: { x: 16, y: 0 }, toxic_ticks: 0, spin: 0 }],
         bricks: [],
+        brick_wave_ticks: 240,
         left_paddle: {
           y: 9,
           height: 4,

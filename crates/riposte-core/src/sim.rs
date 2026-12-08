@@ -160,9 +160,28 @@ const NITRO_FACTOR: f64 = 2.0;
 const FIREBALL_SPEED: f64 = 30.0;
 /// A brick's width and height, in court units (ADR 0018). The renderer draws
 /// each brick from the dimensions the snapshot carries, so these only shape
-/// the wall the simulation lays.
+/// the bricks the simulation spawns.
 const BRICK_WIDTH: f64 = 1.4;
 const BRICK_HEIGHT: f64 = 1.5;
+/// The brick waves (ADR 0026): the court starts with no bricks; every
+/// `BRICK_WAVE_TICKS` a wave of one to three spawns ghosting at random central
+/// positions, and a wave never raises the standing count past `BRICK_CAP`. A
+/// spawned brick ghosts for `BRICK_GHOST_TICKS` — transparent, the ball passes
+/// straight through — before it solidifies and begins to bounce and break.
+const BRICK_WAVE_TICKS: u32 = 240;
+const BRICK_GHOST_TICKS: u32 = 36;
+const BRICK_CAP: usize = 12;
+/// The serve corridor a wave keeps clear, in court units above and below the
+/// centre line (ADR 0018, ADR 0026): the serve, fired from the centre, passes
+/// straight through the open band.
+const BRICK_CORRIDOR: f64 = 2.0;
+/// The horizontal band a brick wave spawns in, centred on the court's middle:
+/// bricks stand near the centre line, not out by the paddles.
+const BRICK_X_MIN: f64 = COURT_WIDTH / 2.0 - 4.0;
+const BRICK_X_MAX: f64 = COURT_WIDTH / 2.0 + 4.0;
+/// The breathing room a wave keeps between bricks and balls, in court units:
+/// a spawned brick never lands on top of another brick or a ball.
+const BRICK_SPAWN_CLEARANCE: f64 = 0.5;
 
 impl Default for MatchConfig {
     /// The defaults are the constants above — one source of truth: a match
@@ -298,7 +317,8 @@ impl GameState {
                 toxic_ticks: 0,
                 spin: 0.0,
             }],
-            bricks: brick_wall(),
+            bricks: Vec::new(),
+            brick_wave_ticks: BRICK_WAVE_TICKS,
             left_paddle: centred_paddle(),
             right_paddle: centred_paddle(),
             score: Score { left: 0, right: 0 },
@@ -361,35 +381,91 @@ fn centred_paddle() -> Paddle {
     }
 }
 
-/// Lay out the brick wall (ADR 0018): two columns of bricks standing on the
-/// centre line, the serve corridor open between them. The wall is laid once at
-/// match start and erodes brick by brick as the rally breaks it; a destroyed
-/// brick leaves the court for the rest of the match.
-///
-/// The wall leaves a unit of court clear of each wall and stands the serve
-/// corridor two units above and below the centre, so the serve — fired from
-/// the centre — passes straight through the open band.
-fn brick_wall() -> Vec<Brick> {
-    let margin = 1.0;
-    let corridor = 2.0;
-    let mut bricks = Vec::new();
-    for (lo, hi) in [
-        (margin, COURT_HEIGHT / 2.0 - corridor),
-        (COURT_HEIGHT / 2.0 + corridor, COURT_HEIGHT - margin),
-    ] {
-        let count = ((hi - lo) / BRICK_HEIGHT).round() as usize;
-        for row in 0..count {
-            bricks.push(Brick {
-                pos: Vec2 {
-                    x: COURT_WIDTH / 2.0,
-                    y: lo + BRICK_HEIGHT / 2.0 + row as f64 * BRICK_HEIGHT,
-                },
-                width: BRICK_WIDTH,
-                height: BRICK_HEIGHT,
-            });
+/// Step the brick waves (ADR 0026): age every standing brick's ghost window,
+/// and when the wave countdown runs out, spawn a wave of one to three bricks
+/// at random central positions — never past the standing cap — and reset the
+/// countdown. The waves run whether or not the rally is live, like every other
+/// court clock; the bricks persist for the match, eroding as the rally breaks
+/// them.
+fn step_bricks(state: &mut GameState) {
+    let GameState {
+        bricks,
+        balls,
+        brick_wave_ticks,
+        spawn_rng,
+        ..
+    } = state;
+    // Age the ghosts: a ghosting brick solidifies when its window runs out.
+    for brick in bricks.iter_mut() {
+        brick.ghost_ticks = brick.ghost_ticks.saturating_sub(1);
+    }
+    // Count down the wave; when it reaches zero, spawn a wave and reset.
+    *brick_wave_ticks = brick_wave_ticks.saturating_sub(1);
+    if *brick_wave_ticks > 0 {
+        return;
+    }
+    *brick_wave_ticks = BRICK_WAVE_TICKS;
+    // A wave never raises the standing count past the cap.
+    let room = BRICK_CAP.saturating_sub(bricks.len());
+    if room == 0 {
+        return;
+    }
+    let wanted = 1 + rng_range(spawn_rng, 0, 2);
+    let count = wanted.min(room as u32) as usize;
+    for _ in 0..count {
+        let pos = brick_spawn_position(bricks, balls, spawn_rng);
+        bricks.push(Brick {
+            pos,
+            width: BRICK_WIDTH,
+            height: BRICK_HEIGHT,
+            ghost_ticks: BRICK_GHOST_TICKS,
+        });
+    }
+}
+
+/// Pick a position for a wave brick (ADR 0026): a random central spot that
+/// stands fully clear of the serve corridor, clear of every standing brick, and
+/// clear of every ball. The seeded generator drives it, so a match replays
+/// exactly from its seed.
+fn brick_spawn_position(bricks: &[Brick], balls: &[Ball], seed: &mut u64) -> Vec2 {
+    let mut candidate = Vec2 {
+        x: BRICK_X_MIN,
+        y: BRICK_HEIGHT / 2.0,
+    };
+    for _ in 0..SPAWN_ATTEMPTS {
+        let x = rng_float(seed, BRICK_X_MIN, BRICK_X_MAX);
+        // The brick stands below or above the open corridor, fully clear of it.
+        let below = rng_side(seed);
+        let (lo, hi) = if below {
+            (
+                BRICK_HEIGHT / 2.0,
+                COURT_HEIGHT / 2.0 - BRICK_CORRIDOR - BRICK_HEIGHT / 2.0,
+            )
+        } else {
+            (
+                COURT_HEIGHT / 2.0 + BRICK_CORRIDOR + BRICK_HEIGHT / 2.0,
+                COURT_HEIGHT - BRICK_HEIGHT / 2.0,
+            )
+        };
+        let y = rng_float(seed, lo, hi);
+        candidate = Vec2 { x, y };
+        let clear_of_bricks = bricks.iter().all(|brick| {
+            (candidate.x - brick.pos.x).abs()
+                >= (brick.width + BRICK_WIDTH) / 2.0 + BRICK_SPAWN_CLEARANCE
+                || (candidate.y - brick.pos.y).abs()
+                    >= (brick.height + BRICK_HEIGHT) / 2.0 + BRICK_SPAWN_CLEARANCE
+        });
+        let clear_of_balls = balls.iter().all(|ball| {
+            (candidate.x - ball.pos.x).abs()
+                >= BRICK_WIDTH / 2.0 + BALL_RADIUS + BRICK_SPAWN_CLEARANCE
+                || (candidate.y - ball.pos.y).abs()
+                    >= BRICK_HEIGHT / 2.0 + BALL_RADIUS + BRICK_SPAWN_CLEARANCE
+        });
+        if clear_of_bricks && clear_of_balls {
+            break;
         }
     }
-    bricks
+    candidate
 }
 
 /// Advance the simulation by exactly one tick.
@@ -428,6 +504,9 @@ pub fn tick(state: &mut GameState, left: Input, right: Input) {
     // time, like every other court object's — so a magnet deployed while a
     // serve is held keeps counting down (ADR 0025).
     age_magnets(state);
+    // The brick waves run on their own real-time clock, whether or not the
+    // rally is live (ADR 0026).
+    step_bricks(state);
     if state.serve_ticks > 0 {
         state.serve_ticks -= 1;
         if state.serve_ticks == 0 {
@@ -784,13 +863,18 @@ fn has_wall(paddle: &Paddle) -> bool {
         .any(|effect| effect.kind == PowerUpKind::Wall)
 }
 
-/// Resolve the ball against the brick wall: the first standing brick the ball
-/// overlaps is destroyed, and the ball reflects off the face it struck and is
-/// seated one radius clear of it (ADR 0018). Bricks are visited in list
-/// order, so the resolution is deterministic; a ball ploughing the wall at
-/// speed breaks one brick per tick.
+/// Resolve the ball against the standing bricks: the first solid brick the
+/// ball overlaps is destroyed, and the ball reflects off the face it struck and
+/// is seated one radius clear of it (ADR 0018). A ghosting brick is not yet
+/// solid — the ball passes straight through it (ADR 0026). Bricks are visited
+/// in list order, so the resolution is deterministic; a ball ploughing the
+/// field at speed breaks one brick per tick.
 fn bounce_bricks(bricks: &mut Vec<Brick>, ball: &mut Ball) {
     let Some(index) = bricks.iter().position(|brick| {
+        // A ghosting brick is not yet solid: the ball passes through it.
+        if brick.ghost_ticks > 0 {
+            return false;
+        }
         let nearest = nearest_point_on_brick(brick, ball.pos);
         (ball.pos.x - nearest.x).hypot(ball.pos.y - nearest.y) < BALL_RADIUS
     }) else {
@@ -1264,7 +1348,7 @@ fn spawn_kind(seed: &mut u64) -> PowerUpKind {
 
 /// Pick a spawn position in the middle band, retrying to keep it at least
 /// [`MIN_SPAWN_DISTANCE`] from the pickups already on court and clear of the
-/// brick wall, so no drop ever hides inside a brick. `avoid` carries the
+/// standing bricks, so no drop ever hides inside a brick. `avoid` carries the
 /// positions to keep clear — power-ups for a power-up, and both kinds of
 /// pickup for a buff (ADR 0020).
 fn spawn_position(avoid: &[Vec2], bricks: &[Brick], seed: &mut u64) -> Vec2 {
@@ -2614,45 +2698,77 @@ mod tests {
         );
     }
 
-    // --- bricks (ADR 0018) ---
+    // --- bricks (ADR 0018, ADR 0026) ---
 
     #[test]
-    fn the_wall_stands_on_the_centre_line_with_the_corridor_open() {
+    fn the_court_starts_with_no_bricks() {
+        // The waves build the field: the court starts empty, not with a wall.
         let state = GameState::new();
-        assert_eq!(state.bricks.len(), 8, "two columns of four");
-        let mut below = 0;
-        let mut above = 0;
-        for brick in &state.bricks {
-            assert!(
-                near(brick.pos.x, COURT_WIDTH / 2.0),
-                "the wall stands on the centre line"
-            );
-            assert!(
-                (brick.pos.y - COURT_HEIGHT / 2.0).abs() > 2.0,
-                "the serve corridor stays open"
-            );
-            if brick.pos.y < COURT_HEIGHT / 2.0 {
-                below += 1;
-            } else {
-                above += 1;
-            }
-        }
-        assert_eq!(below, 4, "four bricks below the corridor");
-        assert_eq!(above, 4, "four bricks above the corridor");
+        assert!(state.bricks.is_empty(), "the court starts empty");
     }
 
     #[test]
-    fn a_ball_bounces_off_a_brick_and_destroys_it() {
+    fn a_wave_spawns_bricks_ghosting() {
         let mut state = playing();
-        // The lowest brick stands at the bottom of the lower column; the ball
-        // travels right at its height and strikes its left face.
+        // The countdown is about to run out: the next tick spawns a wave.
+        state.brick_wave_ticks = 1;
+        tick(&mut state, Input::neutral(), Input::neutral());
+        assert!(
+            (1..=3).contains(&state.bricks.len()),
+            "a wave of one to three spawned"
+        );
+        for brick in &state.bricks {
+            // The wave's bricks spawn ghosting — their window has not begun to
+            // age, since aging runs before the spawn within the tick.
+            assert_eq!(
+                brick.ghost_ticks, BRICK_GHOST_TICKS,
+                "the brick spawns ghosting"
+            );
+        }
+    }
+
+    #[test]
+    fn a_ghosting_brick_lets_the_ball_pass_through() {
+        let mut state = playing();
+        // A ghosting brick where a solid one would bounce the ball back.
+        state.bricks.push(Brick {
+            pos: Vec2 { x: 16.0, y: 1.75 },
+            width: BRICK_WIDTH,
+            height: BRICK_HEIGHT,
+            ghost_ticks: 10,
+        });
         state.balls[0].pos = Vec2 { x: 14.8, y: 1.75 };
         state.balls[0].vel = Vec2 {
             x: BALL_SPEED,
             y: 0.0,
         };
         tick(&mut state, Input::neutral(), Input::neutral());
-        assert_eq!(state.bricks.len(), 7, "the struck brick is destroyed");
+        // The ball kept its course and the brick still stands.
+        assert!(
+            near(state.balls[0].vel.x, BALL_SPEED),
+            "the ball passed straight through"
+        );
+        assert_eq!(state.bricks.len(), 1, "the ghosting brick was not broken");
+    }
+
+    #[test]
+    fn a_solid_brick_bounces_the_ball_and_breaks() {
+        let mut state = playing();
+        // The same strike as the ghosting test, but the brick is solid: the
+        // ball reflects off its face and the brick is destroyed.
+        state.bricks.push(Brick {
+            pos: Vec2 { x: 16.0, y: 1.75 },
+            width: BRICK_WIDTH,
+            height: BRICK_HEIGHT,
+            ghost_ticks: 0,
+        });
+        state.balls[0].pos = Vec2 { x: 14.8, y: 1.75 };
+        state.balls[0].vel = Vec2 {
+            x: BALL_SPEED,
+            y: 0.0,
+        };
+        tick(&mut state, Input::neutral(), Input::neutral());
+        assert!(state.bricks.is_empty(), "the struck brick is destroyed");
         assert!(
             near(state.balls[0].vel.x, -BALL_SPEED),
             "the ball is reflected back"
@@ -2666,38 +2782,103 @@ mod tests {
                 state.balls[0].pos.x,
                 COURT_WIDTH / 2.0 - BRICK_WIDTH / 2.0 - BALL_RADIUS
             ),
-            "the ball is seated one radius clear of the wall"
+            "the ball is seated one radius clear of the brick"
         );
     }
 
     #[test]
-    fn the_serve_passes_straight_through_the_corridor() {
+    fn a_brick_struck_at_a_joint_destroys_exactly_one() {
         let mut state = playing();
-        // The ball is served from the centre, level with the open corridor, so
-        // it crosses the centre line without touching the wall.
-        state.balls[0].pos = centre();
-        state.balls[0].vel = Vec2 {
-            x: BALL_SPEED,
-            y: 0.0,
+        // Two solid bricks stand shoulder to shoulder; a ball centred on their
+        // joint overlaps both, and the resolution breaks the first in list
+        // order and leaves the other standing — a collision never takes the
+        // field with it.
+        state.bricks.push(Brick {
+            pos: Vec2 { x: 16.0, y: 4.0 },
+            width: BRICK_WIDTH,
+            height: BRICK_HEIGHT,
+            ghost_ticks: 0,
+        });
+        state.bricks.push(Brick {
+            pos: Vec2 {
+                x: 16.0,
+                y: 4.0 + BRICK_HEIGHT,
+            },
+            width: BRICK_WIDTH,
+            height: BRICK_HEIGHT,
+            ghost_ticks: 0,
+        });
+        state.balls[0].pos = Vec2 {
+            x: 16.0,
+            y: 4.0 + BRICK_HEIGHT / 2.0,
         };
-        for _ in 0..30 {
-            tick(&mut state, Input::neutral(), Input::neutral());
-        }
-        assert_eq!(state.bricks.len(), 8, "the corridor lets the serve through");
+        state.balls[0].vel = Vec2 { x: 0.0, y: 0.0 };
+        tick(&mut state, Input::neutral(), Input::neutral());
+        assert_eq!(state.bricks.len(), 1, "exactly one brick is destroyed");
     }
 
     #[test]
-    fn a_point_leaves_the_wall_eroded() {
+    fn a_wave_never_raises_the_count_past_the_cap() {
         let mut state = playing();
-        // Break one brick, then score a point: the point clears the court but
-        // not the wall — the broken brick stays broken for the rest of the match.
-        state.balls[0].pos = Vec2 { x: 14.8, y: 1.75 };
-        state.balls[0].vel = Vec2 {
-            x: BALL_SPEED,
-            y: 0.0,
-        };
+        // Fill the court to the cap, then let a wave fall due: it spawns
+        // nothing, because there is no room.
+        for _ in 0..BRICK_CAP {
+            state.bricks.push(Brick {
+                pos: Vec2 {
+                    x: BRICK_X_MIN,
+                    y: 4.0,
+                },
+                width: BRICK_WIDTH,
+                height: BRICK_HEIGHT,
+                ghost_ticks: 0,
+            });
+        }
+        state.brick_wave_ticks = 1;
         tick(&mut state, Input::neutral(), Input::neutral());
-        assert_eq!(state.bricks.len(), 7, "one brick is broken");
+        assert_eq!(
+            state.bricks.len(),
+            BRICK_CAP,
+            "the cap holds: the wave spawned nothing"
+        );
+    }
+
+    #[test]
+    fn a_wave_keeps_the_serve_corridor_clear() {
+        let mut state = playing();
+        // Let several waves fall, then check every brick stands fully clear of
+        // the corridor the serve crosses.
+        for _ in 0..20 {
+            state.brick_wave_ticks = 1;
+            tick(&mut state, Input::neutral(), Input::neutral());
+        }
+        assert!(!state.bricks.is_empty(), "the waves built a field");
+        let corridor_lo = COURT_HEIGHT / 2.0 - BRICK_CORRIDOR;
+        let corridor_hi = COURT_HEIGHT / 2.0 + BRICK_CORRIDOR;
+        for brick in &state.bricks {
+            assert!(
+                brick.pos.x >= BRICK_X_MIN && brick.pos.x <= BRICK_X_MAX,
+                "the brick stands in the central band"
+            );
+            assert!(
+                brick.pos.y + brick.height / 2.0 <= corridor_lo
+                    || brick.pos.y - brick.height / 2.0 >= corridor_hi,
+                "the brick stands clear of the corridor"
+            );
+        }
+    }
+
+    #[test]
+    fn a_point_leaves_the_bricks_standing() {
+        let mut state = playing();
+        // A solid brick stands on the court; the ball leaves the left edge and
+        // the point is scored. The point clears the court but not the bricks —
+        // they persist for the match.
+        state.bricks.push(Brick {
+            pos: Vec2 { x: 16.0, y: 4.0 },
+            width: BRICK_WIDTH,
+            height: BRICK_HEIGHT,
+            ghost_ticks: 0,
+        });
         state.balls[0].pos = Vec2 { x: -0.1, y: 1.0 };
         state.balls[0].vel = Vec2 {
             x: -BALL_SPEED,
@@ -2705,28 +2886,50 @@ mod tests {
         };
         tick(&mut state, Input::neutral(), Input::neutral());
         assert_eq!(state.score.right, 1, "the point is scored");
-        assert_eq!(state.bricks.len(), 7, "the broken brick stays broken");
+        assert_eq!(state.bricks.len(), 1, "the point did not clear the brick");
     }
 
     #[test]
-    fn a_brick_struck_at_a_joint_destroys_exactly_one() {
-        let mut state = playing();
-        // The joint between the first two bricks of the lower column sits at
-        // y = 2.5: a ball centred there overlaps both, and the resolution breaks
-        // the first in list order and leaves the other standing — a collision
-        // never takes the whole wall with it.
-        state.balls[0].pos = Vec2 {
-            x: COURT_WIDTH / 2.0,
-            y: 2.5,
-        };
-        state.balls[0].vel = Vec2 { x: 0.0, y: 0.0 };
-        tick(&mut state, Input::neutral(), Input::neutral());
-        assert_eq!(state.bricks.len(), 7, "exactly one brick is destroyed");
+    fn a_wave_spawn_stays_central_and_clear_of_the_corridor() {
+        // The spawn position is always in the central band and clear of the
+        // corridor, whatever the seed.
+        let bricks: Vec<Brick> = Vec::new();
+        let balls: Vec<Ball> = Vec::new();
+        let corridor_lo = COURT_HEIGHT / 2.0 - BRICK_CORRIDOR;
+        let corridor_hi = COURT_HEIGHT / 2.0 + BRICK_CORRIDOR;
+        for seed in 1..=100u64 {
+            let mut rng = seed;
+            let pos = brick_spawn_position(&bricks, &balls, &mut rng);
+            assert!(
+                pos.x >= BRICK_X_MIN && pos.x <= BRICK_X_MAX,
+                "seed {seed} spawned outside the central band"
+            );
+            assert!(
+                pos.y + BRICK_HEIGHT / 2.0 <= corridor_lo
+                    || pos.y - BRICK_HEIGHT / 2.0 >= corridor_hi,
+                "seed {seed} spawned in the corridor"
+            );
+        }
     }
 
     #[test]
-    fn a_spawn_never_hides_inside_a_brick() {
-        let bricks = brick_wall();
+    fn a_power_up_spawn_never_hides_inside_a_brick() {
+        // The power-up and buff spawns keep clear of the standing bricks,
+        // whatever the wave field looks like.
+        let bricks = vec![
+            Brick {
+                pos: Vec2 { x: 16.0, y: 4.0 },
+                width: BRICK_WIDTH,
+                height: BRICK_HEIGHT,
+                ghost_ticks: 0,
+            },
+            Brick {
+                pos: Vec2 { x: 16.0, y: 13.0 },
+                width: BRICK_WIDTH,
+                height: BRICK_HEIGHT,
+                ghost_ticks: 0,
+            },
+        ];
         let existing: Vec<Vec2> = Vec::new();
         for seed in 1..=100u64 {
             let mut rng = seed;
@@ -3190,9 +3393,10 @@ mod tests {
     fn a_snapshot_without_buffs_parses_as_an_ordinary_match() {
         // The wire keeps old snapshots parseable: a state serialised before the
         // court's grown fields existed reads back with their defaults — empty
-        // inventories, no icicles or fireballs or magnets, no nitro, shields
-        // down — the client's reconcile keeps re-anchoring instead of silently
-        // dropping it.
+        // inventories, no icicles or fireballs or magnets, no brick waves, no
+        // nitro, shields down — the client's reconcile keeps re-anchoring
+        // instead of silently dropping it. A brick that predates the wave
+        // carries no ghost window, and reads back solid.
         let state = GameState::new();
         let mut value = serde_json::to_value(&state).expect("serialize");
         let root = value.as_object_mut().expect("an object");
@@ -3201,7 +3405,17 @@ mod tests {
         root.remove("magnets");
         root.remove("buff_pickups");
         root.remove("buff_spawn_ticks");
+        root.remove("brick_wave_ticks");
         root.remove("nitro_ticks");
+        // A pre-wave brick: no ghost window, which must read back solid.
+        root.get_mut("bricks")
+            .and_then(|bricks| bricks.as_array_mut())
+            .expect("a bricks array")
+            .push(serde_json::json!({
+                "pos": { "x": 16.0, "y": 4.0 },
+                "width": 1.4,
+                "height": 1.5,
+            }));
         for paddle in ["left_paddle", "right_paddle"] {
             let paddle = root
                 .get_mut(paddle)
@@ -3221,7 +3435,10 @@ mod tests {
             back.buff_spawn_ticks, 0,
             "the spawn cadence defaults to zero"
         );
+        assert_eq!(back.brick_wave_ticks, 0, "the brick wave defaults to zero");
         assert_eq!(back.nitro_ticks, 0, "the nitro is idle by default");
+        assert_eq!(back.bricks.len(), 1, "the pre-wave brick parsed");
+        assert_eq!(back.bricks[0].ghost_ticks, 0, "the brick reads back solid");
         assert!(back.left_paddle.buffs.is_empty(), "an empty inventory");
         assert!(back.right_paddle.buffs.is_empty(), "an empty inventory");
         assert_eq!(back.left_paddle.frozen_ticks, 0, "not frozen");
@@ -3495,7 +3712,6 @@ mod tests {
         // With the nitro live the balls cover more ground per tick, while their
         // own velocity is untouched — the boost rides on the motion (ADR 0023).
         let mut plain = playing();
-        plain.bricks.clear();
         plain.balls[0].pos = Vec2 {
             x: COURT_WIDTH / 2.0,
             y: COURT_HEIGHT / 2.0,
@@ -3541,7 +3757,6 @@ mod tests {
         // The nitro's boost is clamped to the speed ceiling, so a fast ball does
         // not fly faster than the court allows even mid-burst (ADR 0023).
         let mut state = playing();
-        state.bricks.clear();
         state.nitro_ticks = NITRO_TICKS;
         // A ball already moving fast: the nitro would carry its motion past the
         // ceiling, but the clamp holds it back.

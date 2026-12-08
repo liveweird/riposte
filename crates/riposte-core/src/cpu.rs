@@ -524,8 +524,10 @@ mod tests {
         // would have it.
         let mut state = playing();
         // A clean court: the prediction models the curl and the wall
-        // reflection only, so the bricks stand aside for the measurement.
+        // reflection only, so the wave stands aside for the measurement —
+        // its clock is parked so no brick spawns while it runs.
         state.bricks.clear();
+        state.brick_wave_ticks = u32::MAX;
         state.balls[0].pos = Vec2 { x: 4.0, y: 9.0 };
         state.balls[0].vel = Vec2 { x: 16.0, y: 0.0 };
         state.balls[0].spin = 0.9;
@@ -562,7 +564,10 @@ mod tests {
         // is beaten by the curve.
         let shot = |with_cpu: bool| {
             let mut state = playing();
+            // The wave stands aside for the measurement: its clock is parked
+            // so no brick spawns while the shot runs.
             state.bricks.clear();
+            state.brick_wave_ticks = u32::MAX;
             state.balls[0].pos = Vec2 { x: 4.0, y: 9.0 };
             state.balls[0].vel = Vec2 { x: 16.0, y: 0.0 };
             state.balls[0].spin = 0.9;

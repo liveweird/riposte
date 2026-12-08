@@ -38,6 +38,7 @@ export function matchState(overrides: MatchStateOverrides = {}): GameState {
     status: "Playing",
     balls: [{ pos: { x: 16, y: 9 }, vel: { x: 0, y: 0 }, toxic_ticks: 0, spin: 0 }],
     bricks: [],
+    brick_wave_ticks: 240,
     left_paddle: paddle(left_paddle),
     right_paddle: paddle(right_paddle),
     score: { left: 0, right: 0 },

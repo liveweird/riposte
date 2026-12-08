@@ -194,12 +194,13 @@ fn plays_spin_ignoring(seed: u64, start_y: f64, spin: f64, tuning: TierTuning) -
 }
 
 /// A fresh playing match with one ball at the left side, spun at `spin`
-/// and travelling right at serve speed. The bricks stand aside: both
-/// predictions ignore them, so a brick hit would confound the measurement.
+/// and travelling right at serve speed. The wave clock is parked so no brick
+/// spawns mid-measurement: both predictions ignore bricks, so a brick hit
+/// would confound the measurement.
 fn shot_state(start_y: f64, spin: f64) -> GameState {
     let mut state = GameState::new();
     state.status = MatchStatus::Playing;
-    state.bricks.clear();
+    state.brick_wave_ticks = u32::MAX;
     state.balls[0].pos = Vec2 { x: 4.0, y: start_y };
     state.balls[0].vel = Vec2 {
         x: BALL_SPEED,

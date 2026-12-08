@@ -126,6 +126,13 @@ export type Brick = {
    * The brick's full height.
    */
   height: number;
+  /**
+   * Ticks left before the brick solidifies: while positive the brick ghosts
+   * and the ball passes through it. `serde(default)` keeps pre-wave bricks
+   * parseable: a missing window means a solid brick, which is what they
+   * were.
+   */
+  ghost_ticks: number;
 };
 
 export type Paddle = {
@@ -233,14 +240,22 @@ export type GameState = {
    */
   balls: Array<Ball>;
   /**
-   * The bricks standing in the court's central section (ADR 0018): an
-   * Arkanoid-style wall the ball bounces off and destroys. The wall is laid
-   * once when the match is built and erodes brick by brick as the rally
-   * breaks it. `serde(default)` keeps snapshots from before bricks existed
+   * The bricks standing in the court's central section (ADR 0018, ADR
+   * 0026): they wave in — every so often a few spawn ghosting at random
+   * central positions, solidify, and stand until the ball breaks them. The
+   * court starts with none; the waves build the field and the rally erodes
+   * it. `serde(default)` keeps snapshots from before bricks existed
    * parseable: a missing field means no bricks, which is what those matches
    * had anyway.
    */
   bricks: Array<Brick>;
+  /**
+   * Ticks until the next brick wave (ADR 0026): on its own cadence from the
+   * power-up and buff spawns. When it reaches zero a wave of bricks spawns
+   * and the countdown resets. `serde(default)` keeps pre-wave snapshots
+   * parseable: a missing countdown means the wave is due, which is harmless.
+   */
+  brick_wave_ticks: number;
   left_paddle: Paddle;
   right_paddle: Paddle;
   score: Score;

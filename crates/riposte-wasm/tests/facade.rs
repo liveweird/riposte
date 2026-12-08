@@ -57,6 +57,7 @@ fn state_json_matches_the_server_snapshot_shape() {
         keys,
         [
             "balls",
+            "brick_wave_ticks",
             "bricks",
             "buff_pickups",
             "buff_spawn_ticks",
@@ -83,6 +84,7 @@ fn state_json_matches_the_server_snapshot_shape() {
     assert!(value["balls"][0]["toxic_ticks"].is_number());
     assert!(value["balls"][0]["spin"].is_number());
     assert!(value["bricks"].is_array());
+    assert!(value["brick_wave_ticks"].is_number());
     assert!(value["left_paddle"]["y"].is_number());
     assert!(value["left_paddle"]["height"].is_number());
     assert!(value["left_paddle"]["effects"].is_array());

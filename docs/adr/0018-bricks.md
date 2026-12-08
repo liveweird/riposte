@@ -1,6 +1,8 @@
 # ADR 0018 — Bricks — the centre becomes a wall to break
 
-- **Status:** Accepted
+- **Status:** Accepted (amended by [ADR 0026](0026-the-bricks-wave-in.md): the
+  wall is no longer laid once at match start — bricks wave in ghosting at
+  random central positions and rebuild as the match is played)
 - **Date:** 2026-12-07
 - **Deciders:** sebastian + assistant
 

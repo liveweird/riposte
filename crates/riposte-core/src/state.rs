@@ -35,9 +35,12 @@ pub struct Ball {
     pub spin: f64,
 }
 
-/// A brick in the court's central section (ADR 0018): an axis-aligned block
-/// the ball bounces off and destroys. Only living bricks travel — a destroyed
-/// brick leaves the list, so the snapshot carries exactly what the court shows.
+/// A brick in the court's central section (ADR 0018, ADR 0026): an axis-aligned
+/// block the ball bounces off and destroys. Only living bricks travel — a
+/// destroyed brick leaves the list, so the snapshot carries exactly what the
+/// court shows. A brick waves in: it spawns ghosting — transparent, the ball
+/// passes straight through — and solidifies after its window, when it begins to
+/// bounce and break.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, TS)]
 pub struct Brick {
     /// The brick's centre.
@@ -46,6 +49,12 @@ pub struct Brick {
     pub width: f64,
     /// The brick's full height.
     pub height: f64,
+    /// Ticks left before the brick solidifies: while positive the brick ghosts
+    /// and the ball passes through it. `serde(default)` keeps pre-wave bricks
+    /// parseable: a missing window means a solid brick, which is what they
+    /// were.
+    #[serde(default)]
+    pub ghost_ticks: u32,
 }
 
 /// A vertical paddle, identified by the y-coordinate of its centre.
@@ -280,14 +289,21 @@ pub struct GameState {
     /// Every ball on the court. A rally usually carries one; extra-ball and the
     /// toxic ball add more (ADR 0013).
     pub balls: Vec<Ball>,
-    /// The bricks standing in the court's central section (ADR 0018): an
-    /// Arkanoid-style wall the ball bounces off and destroys. The wall is laid
-    /// once when the match is built and erodes brick by brick as the rally
-    /// breaks it. `serde(default)` keeps snapshots from before bricks existed
+    /// The bricks standing in the court's central section (ADR 0018, ADR
+    /// 0026): they wave in — every so often a few spawn ghosting at random
+    /// central positions, solidify, and stand until the ball breaks them. The
+    /// court starts with none; the waves build the field and the rally erodes
+    /// it. `serde(default)` keeps snapshots from before bricks existed
     /// parseable: a missing field means no bricks, which is what those matches
     /// had anyway.
     #[serde(default)]
     pub bricks: Vec<Brick>,
+    /// Ticks until the next brick wave (ADR 0026): on its own cadence from the
+    /// power-up and buff spawns. When it reaches zero a wave of bricks spawns
+    /// and the countdown resets. `serde(default)` keeps pre-wave snapshots
+    /// parseable: a missing countdown means the wave is due, which is harmless.
+    #[serde(default)]
+    pub brick_wave_ticks: u32,
     pub left_paddle: Paddle,
     pub right_paddle: Paddle,
     pub score: Score,

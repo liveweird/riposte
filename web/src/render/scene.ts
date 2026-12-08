@@ -98,12 +98,17 @@ const MAGNET_ORB_RADIUS = 0.35;
 const MAGNET_OPACITY_MIN = 0.1;
 const MAGNET_OPACITY_SPAN = 0.12;
 const MAGNET_PULSE_RATE = 0.18;
-// The brick wall (ADR 0018): warm clay blocks standing in the court's middle,
-// which the ball bounces off and destroys. Each block is drawn at the size the
-// snapshot carries, so the wall the player sees is exactly the wall the
+// The bricks (ADR 0018, ADR 0026): warm clay blocks that wave in at random
+// central positions, which the ball bounces off and destroys. A brick waves in
+// ghosting — drawn translucent, the ball passes through it — and solidifies
+// after its window, when it turns opaque. Each block is drawn at the size the
+// snapshot carries, so the field the player sees is exactly the field the
 // simulation ticks.
 const BRICK_COLOR = 0xc0765a;
 const BRICK_DEPTH = 1.0;
+// A ghosting brick is drawn at this opacity: visible as a warning of where it
+// will stand, but plainly not yet solid.
+const BRICK_GHOST_OPACITY = 0.3;
 // The icicle and the buff pickups (ADR 0020, ADR 0023): the icicle is an icy
 // shard fired from the paddle's plane that ices the far paddle on arrival; the
 // buff pickups are gems waiting to be caught and banked. The shelf has grown
@@ -487,9 +492,11 @@ export class GameScene {
   }
 
   /** Place one mesh per standing brick: a block scaled to the dimensions the
-   * snapshot carries, so the renderer draws exactly the wall the sim ticks
-   * (ADR 0018). The pool grows on demand and hides its surplus, so an eroded
-   * wall simply hides the meshes it no longer needs. */
+   * snapshot carries, so the renderer draws exactly the field the sim ticks
+   * (ADR 0018, ADR 0026). A ghosting brick is drawn translucent — a warning of
+   * where it will stand — and a solid one opaque. The pool grows on demand and
+   * hides its surplus, so an eroded field simply hides the meshes it no longer
+   * needs. */
   #syncBricks(state: GameState, offsetX: number, offsetY: number): void {
     while (this.bricks.length < state.bricks.length) {
       const mesh = new THREE.Mesh(
@@ -505,7 +512,19 @@ export class GameScene {
       mesh.visible = true;
       mesh.position.set(brick.pos.x - offsetX, brick.pos.y - offsetY, BRICK_DEPTH / 2);
       mesh.scale.set(brick.width, brick.height, BRICK_DEPTH);
-      (mesh.material as THREE.MeshStandardMaterial).color.setHex(BRICK_COLOR);
+      const material = mesh.material as THREE.MeshStandardMaterial;
+      material.color.setHex(BRICK_COLOR);
+      // A ghosting brick is not yet solid: draw it translucent. A solid one is
+      // opaque. `transparent` is part of the compiled program's cache key, so a
+      // pooled mesh reused from solid to ghost (or back) must bump `needsUpdate`
+      // when the flag flips, or the program keeps the old define and the ghost
+      // renders opaque.
+      const ghosting = brick.ghost_ticks > 0;
+      if (material.transparent !== ghosting) {
+        material.transparent = ghosting;
+        material.needsUpdate = true;
+      }
+      material.opacity = ghosting ? BRICK_GHOST_OPACITY : 1;
     });
     for (let i = state.bricks.length; i < this.bricks.length; i += 1) {
       this.bricks[i].visible = false;

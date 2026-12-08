@@ -53,6 +53,10 @@ in the browser.
 > The magnets leave the paddle: a caught magnet deploys a floating object at
 > the court's centre, bending every ball within its reach until it fades
 > ([ADR 0025](docs/adr/0025-the-magnets-float.md)).
+> The bricks wave in: the court starts with no wall; every so often a wave of
+> bricks ghosts in at random central spots, solidifies, and stands until the
+> ball breaks it
+> ([ADR 0026](docs/adr/0026-the-bricks-wave-in.md)).
 
 Two paddles, one ball, first to 11. Play online, hotseat, or against the CPU
 — on a 3D court that keeps growing.
