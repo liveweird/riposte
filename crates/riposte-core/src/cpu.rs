@@ -11,7 +11,7 @@ use crate::sim::{
     COURT_HEIGHT, COURT_WIDTH, PADDLE_INSET, PADDLE_POWERUP_DRIFT_SPEED, POWERUP_RADIUS, TICK_RATE,
     bounce_walls, curl_step,
 };
-use crate::state::{Ball, GameState, PowerUp};
+use crate::state::{Ball, BuffKind, GameState, Vec2};
 use serde::{Deserialize, Serialize};
 use std::cmp::Ordering;
 use ts_rs::TS;
@@ -32,9 +32,10 @@ pub enum Difficulty {
     Hard,
 }
 
-/// How the CPU treats the paddle power-ups drifting toward its plane. The tier
-/// decides the sense: the easiest tier plays blind, the middle tier is wary,
-/// and the hardest tier hunts (ADR 0013).
+/// How the CPU treats the drops drifting toward its plane — paddle power-ups
+/// and buff pickups alike. The tier decides the sense: the easiest tier plays
+/// blind, the middle tier is wary, and the hardest tier hunts (ADR 0013,
+/// extended to the ice by ADR 0022).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum PowerupSense {
     /// Pure Pong: the drops are invisible to it.
@@ -57,6 +58,12 @@ const DODGE_WINDOW: f64 = 2.5;
 /// clearly clear of the trap instead of balancing on its edge.
 const DODGE_CLEARANCE: f64 = 0.6;
 
+/// Ticks the CPU waits between spending two freezes. The sim spends one buff
+/// per press, so this cadence — not the press edge — is what paces the spend:
+/// the CPU wades its ice out over the rally instead of emptying the inventory
+/// in one burst (ADR 0022).
+const SPEND_COOLDOWN_TICKS: u32 = 60;
+
 /// The CPU's tuning knobs, one set per difficulty tier.
 #[derive(Debug, Clone, Copy)]
 struct Tuning {
@@ -67,7 +74,8 @@ struct Tuning {
     /// ball's intercept offset by up to this much, so large values make it
     /// miss.
     aim_error: f64,
-    /// How the CPU treats the paddle power-ups drifting toward its plane.
+    /// How the CPU treats the drops drifting toward its plane — paddle
+    /// power-ups and buff pickups alike.
     powerup_sense: PowerupSense,
 }
 
@@ -136,6 +144,10 @@ pub struct Cpu {
     cooldown: u32,
     /// The `y` the paddle is steering toward.
     target: f64,
+    /// Ticks until the CPU may spend another freeze; paces the spend so the
+    /// CPU wades its ice out over the rally rather than emptying the
+    /// inventory in one burst (ADR 0022).
+    spend_cooldown: u32,
 }
 
 impl Cpu {
@@ -148,6 +160,7 @@ impl Cpu {
             rng: Rng::new(seed),
             cooldown: 0,
             target: COURT_HEIGHT / 2.0,
+            spend_cooldown: 0,
         }
     }
 
@@ -173,18 +186,42 @@ impl Cpu {
         // A drop drifting toward the CPU's plane can override the ball's
         // demand, per the tier's sense (ADR 0013).
         let target = self.powerup_target(state).unwrap_or(self.target);
-        steer(state.right_paddle.y, target)
+        let mut input = steer(state.right_paddle.y, target);
+        // The spend (ADR 0022): press the action button when the CPU holds a
+        // freeze, a ball is closing on the human's plane, and the cooldown has
+        // elapsed. The sim spends on the press edge, so one press spends one
+        // freeze; the cooldown paces the presses.
+        if self.spend_cooldown > 0 {
+            self.spend_cooldown -= 1;
+        } else if self.spends_ice(state) {
+            input.action = true;
+            self.spend_cooldown = SPEND_COOLDOWN_TICKS;
+        }
+        input
     }
 
-    /// The power-up's demand on the paddle, if this tier's sense acts on the
-    /// drop drifting toward the CPU's plane. `None` leaves the paddle to the
-    /// ball.
+    /// Whether the CPU should spend a freeze this tick: its sense permits, it
+    /// holds one, and a ball is closing on the human's plane. The blind tier
+    /// never spends; the wary and hunting tiers spend when the rally turns on
+    /// it (ADR 0022).
+    fn spends_ice(&self, state: &GameState) -> bool {
+        match self.tuning.powerup_sense {
+            PowerupSense::Blind => false,
+            PowerupSense::Wary | PowerupSense::Hunting => {
+                state.right_paddle.buffs.contains(&BuffKind::Freeze)
+                    && state.balls.iter().any(|ball| ball.vel.x < 0.0)
+            }
+        }
+    }
+
+    /// The drop's demand on the paddle, if this tier's sense acts on the drop
+    /// drifting toward the CPU's plane. `None` leaves the paddle to the ball.
     fn powerup_target(&self, state: &GameState) -> Option<f64> {
         let drop = drifting_drop(state)?;
         match self.tuning.powerup_sense {
             PowerupSense::Blind => None,
             PowerupSense::Wary | PowerupSense::Hunting => {
-                if drop.kind.positive() {
+                if drop.beneficial {
                     // A pickup: snatch it when this tier's hunting says so.
                     self.hunt(state, &drop).then_some(drop.pos.y)
                 } else if drop_seconds(&drop) < DODGE_WINDOW {
@@ -201,7 +238,7 @@ impl Cpu {
     /// Whether this tier snatches the beneficial drop: the wary tier only in
     /// the safe gaps between rallies, the hunting tier whenever the drop
     /// outranks the ball in urgency.
-    fn hunt(&self, state: &GameState, drop: &PowerUp) -> bool {
+    fn hunt(&self, state: &GameState, drop: &DriftingDrop) -> bool {
         match self.tuning.powerup_sense {
             PowerupSense::Wary => most_threatening(state).is_none(),
             PowerupSense::Hunting => match most_threatening(state) {
@@ -213,24 +250,45 @@ impl Cpu {
     }
 }
 
-/// The paddle power-up drifting toward the CPU's plane that will dock soonest.
-/// Ball power-ups sit still, and drops left of centre drift away from the CPU,
-/// so neither is the CPU's to chase.
-fn drifting_drop(state: &GameState) -> Option<PowerUp> {
-    state
+/// A drop drifting toward the CPU's plane: a paddle power-up or a buff pickup,
+/// seen as one thing the CPU's sense can act on. `beneficial` is whether
+/// catching it helps the catcher — every power-up kind knows its own nature,
+/// and a buff pickup always does.
+#[derive(Debug, Clone, Copy)]
+struct DriftingDrop {
+    pos: Vec2,
+    beneficial: bool,
+}
+
+/// The drop drifting toward the CPU's plane that will dock soonest — a paddle
+/// power-up or a buff pickup. Ball power-ups sit still, and drops left of
+/// centre drift away from the CPU, so neither is the CPU's to chase.
+fn drifting_drop(state: &GameState) -> Option<DriftingDrop> {
+    let power_ups = state
         .power_ups
         .iter()
         .filter(|power_up| !power_up.kind.sprung_by_ball() && power_up.pos.x >= COURT_WIDTH / 2.0)
-        .min_by(|a, b| {
-            drop_seconds(a)
-                .partial_cmp(&drop_seconds(b))
-                .unwrap_or(Ordering::Equal)
-        })
-        .copied()
+        .map(|power_up| DriftingDrop {
+            pos: power_up.pos,
+            beneficial: power_up.kind.positive(),
+        });
+    let buffs = state
+        .buff_pickups
+        .iter()
+        .filter(|buff| buff.pos.x >= COURT_WIDTH / 2.0)
+        .map(|buff| DriftingDrop {
+            pos: buff.pos,
+            beneficial: true,
+        });
+    power_ups.chain(buffs).min_by(|a, b| {
+        drop_seconds(a)
+            .partial_cmp(&drop_seconds(b))
+            .unwrap_or(Ordering::Equal)
+    })
 }
 
 /// Seconds until the drop docks at the CPU's plane.
-fn drop_seconds(drop: &PowerUp) -> f64 {
+fn drop_seconds(drop: &DriftingDrop) -> f64 {
     let plane = COURT_WIDTH - PADDLE_INSET;
     (plane - drop.pos.x) / PADDLE_POWERUP_DRIFT_SPEED
 }
@@ -243,7 +301,7 @@ fn ball_seconds(ball: &Ball) -> f64 {
 
 /// The ball's demand, shifted just clear of a close trap's reach if it sits
 /// inside it: the paddle defends and dodges at once.
-fn clear_of(ball_target: f64, drop: &PowerUp, state: &GameState) -> f64 {
+fn clear_of(ball_target: f64, drop: &DriftingDrop, state: &GameState) -> f64 {
     let reach = state.right_paddle.height / 2.0 + POWERUP_RADIUS;
     let half = state.right_paddle.height / 2.0;
     let drop_y = drop.pos.y;
@@ -282,7 +340,7 @@ fn steer(paddle_y: f64, target: f64) -> Input {
         Input {
             up: true,
             down: false,
-            // The CPU does not spend buffs this slice (ADR 0020).
+            // Steering never spends; `input` layers the spend on top (ADR 0022).
             action: false,
         }
     } else if paddle_y - target > DEADBAND {
@@ -329,7 +387,7 @@ fn intercept_y(ball: &Ball) -> f64 {
 mod tests {
     use super::*;
     use crate::sim::{BALL_RADIUS, PADDLE_HEIGHT, POWERUP_LIFETIME_TICKS, tick};
-    use crate::state::{MatchStatus, PowerUpKind, Vec2};
+    use crate::state::{BuffKind, BuffPickup, MatchStatus, PowerUp, PowerUpKind, Vec2};
 
     fn playing() -> GameState {
         let mut state = GameState::new();
@@ -391,7 +449,7 @@ mod tests {
             let mut inputs = Vec::new();
             for _ in 0..600 {
                 let input = cpu.input(&state);
-                inputs.push((input.up, input.down));
+                inputs.push((input.up, input.down, input.action));
                 tick(&mut state, Input::neutral(), input);
             }
             (inputs, state)
@@ -654,5 +712,118 @@ mod tests {
         let medium = run(Difficulty::Medium);
         assert!(hard > 13.0, "the hunting tier rises to the drop");
         assert!(medium < 13.0, "the wary tier holds the ball's demand");
+    }
+
+    // --- The CPU's ice: bank and spend (ADR 0022) ---
+
+    #[test]
+    fn the_cpu_spends_a_banked_freeze_when_the_ball_closes_on_the_human() {
+        let mut state = playing();
+        state.right_paddle.buffs.push(BuffKind::Freeze);
+        // A ball travels away from the CPU, closing on the human's plane — the
+        // offensive moment the CPU ices it.
+        state.balls[0].pos = Vec2 { x: 20.0, y: 9.0 };
+        state.balls[0].vel = Vec2 { x: -16.0, y: 0.0 };
+        let mut cpu = Cpu::new(Difficulty::Hard, 42);
+        let input = cpu.input(&state);
+        assert!(input.action, "the CPU presses the action button");
+        tick(&mut state, Input::neutral(), input);
+        assert!(state.right_paddle.buffs.is_empty(), "the freeze was spent");
+        assert_eq!(state.icicles.len(), 1, "the icicle was fired");
+    }
+
+    #[test]
+    fn the_cpu_holds_its_ice_when_no_ball_closes_on_the_human() {
+        let mut state = playing();
+        state.right_paddle.buffs.push(BuffKind::Freeze);
+        // The ball travels toward the CPU, away from the human: no offensive
+        // moment, so the CPU keeps its ice.
+        state.balls[0].pos = Vec2 { x: 4.0, y: 9.0 };
+        state.balls[0].vel = Vec2 { x: 16.0, y: 0.0 };
+        let mut cpu = Cpu::new(Difficulty::Hard, 42);
+        let input = cpu.input(&state);
+        assert!(
+            !input.action,
+            "the CPU does not spend when no ball closes on the human"
+        );
+    }
+
+    #[test]
+    fn the_blind_tier_never_spends_its_ice() {
+        let mut state = playing();
+        state.right_paddle.buffs.push(BuffKind::Freeze);
+        state.balls[0].pos = Vec2 { x: 20.0, y: 9.0 };
+        state.balls[0].vel = Vec2 { x: -16.0, y: 0.0 };
+        let mut cpu = Cpu::new(Difficulty::Easy, 42);
+        let input = cpu.input(&state);
+        assert!(!input.action, "the blind tier never spends");
+    }
+
+    #[test]
+    fn the_spend_is_paced_not_dumped() {
+        let mut state = playing();
+        state.right_paddle.buffs = vec![BuffKind::Freeze; 3];
+        state.balls[0].vel = Vec2 { x: -16.0, y: 0.0 };
+        let mut cpu = Cpu::new(Difficulty::Hard, 42);
+        // Over a window as long as the cooldown the CPU presses once: the
+        // cadence paces the spend instead of emptying the inventory at once.
+        let mut presses = 0;
+        for _ in 0..SPEND_COOLDOWN_TICKS {
+            if cpu.input(&state).action {
+                presses += 1;
+            }
+        }
+        assert_eq!(presses, 1, "the cooldown paces the spend to one press");
+    }
+
+    #[test]
+    fn the_hunting_tier_rises_to_a_buff_pickup() {
+        let mut state = playing();
+        // The ball approaches the CPU with its intercept low; the buff docks
+        // sooner, high. The hunting tier weighs the buff over the ball. The
+        // ball travels toward the CPU, so there is no spend to muddy the chase.
+        state.balls[0].pos = Vec2 { x: 10.0, y: 5.0 };
+        state.balls[0].vel = Vec2 { x: 16.0, y: 0.0 };
+        state.buff_pickups.push(BuffPickup {
+            kind: BuffKind::Freeze,
+            pos: Vec2 { x: 29.0, y: 15.0 },
+            ticks: POWERUP_LIFETIME_TICKS,
+        });
+        state.right_paddle.y = 13.0;
+        let mut cpu = Cpu::new(Difficulty::Hard, 42);
+        for _ in 0..30 {
+            let input = cpu.input(&state);
+            tick(&mut state, Input::neutral(), input);
+        }
+        assert!(
+            state.right_paddle.y > 13.0,
+            "the hunting tier rises to the buff"
+        );
+    }
+
+    #[test]
+    fn the_blind_tier_ignores_a_buff_pickup() {
+        let mut state = playing();
+        // The ball travels away, so the CPU's ball demand is to recentre (9).
+        state.balls[0].pos = Vec2 { x: 16.0, y: 9.0 };
+        state.balls[0].vel = Vec2 { x: -16.0, y: 0.0 };
+        // A buff drifts toward the CPU's plane, high on the court.
+        state.buff_pickups.push(BuffPickup {
+            kind: BuffKind::Freeze,
+            pos: Vec2 { x: 20.0, y: 15.0 },
+            ticks: POWERUP_LIFETIME_TICKS,
+        });
+        // The paddle starts high (13): recentring pulls it down toward 9,
+        // hunting would pull it up toward the buff. The blind tier recentres.
+        state.right_paddle.y = 13.0;
+        let mut cpu = Cpu::new(Difficulty::Easy, 42);
+        for _ in 0..30 {
+            let input = cpu.input(&state);
+            tick(&mut state, Input::neutral(), input);
+        }
+        assert!(
+            state.right_paddle.y < 13.0,
+            "the blind tier recentres, ignoring the buff"
+        );
     }
 }
