@@ -111,3 +111,4 @@ Current ADRs:
 - **0021** — The point highlight: a decided point cues the camera — four choreographies play over the serve hold; the ball tracking is never given up.
 - **0022** — The CPU's ice: every tier spends the freeze it holds when the rally turns — the sense decides the chase, the spend is open.
 - **0023** — The shelf grows: rapid, shield, nitro, and fireball join the bank — first-in first-out spend; a fireball's landing wins the point.
+- **0024** — The CPU wields the shelf: every tier spends the buffs it holds, each at its own moment — the front of the bank decides what, the moment decides when.

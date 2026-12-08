@@ -46,6 +46,10 @@ in the browser.
 > first-in first-out whatever the kind — and a fireball that lands wins the
 > point outright
 > ([ADR 0023](docs/adr/0023-the-shelf-grows.md)).
+> The CPU wields the whole shelf: every tier spends the buffs it holds — ice,
+> rapid, shield, nitro, fireball — each at its own moment, the bank still
+> first-in first-out
+> ([ADR 0024](docs/adr/0024-the-cpu-wields-the-shelf.md)).
 
 Two paddles, one ball, first to 11. Play online, hotseat, or against the CPU
 — on a 3D court that keeps growing.

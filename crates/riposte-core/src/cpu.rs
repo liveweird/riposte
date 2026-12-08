@@ -58,10 +58,10 @@ const DODGE_WINDOW: f64 = 2.5;
 /// clearly clear of the trap instead of balancing on its edge.
 const DODGE_CLEARANCE: f64 = 0.6;
 
-/// Ticks the CPU waits between spending two freezes. The sim spends one buff
+/// Ticks the CPU waits between spending two buffs. The sim spends one buff
 /// per press, so this cadence — not the press edge — is what paces the spend:
-/// the CPU wades its ice out over the rally instead of emptying the inventory
-/// in one burst (ADR 0022).
+/// the CPU wades its shelf out over the rally instead of emptying the
+/// inventory in one burst (ADR 0022, ADR 0024).
 const SPEND_COOLDOWN_TICKS: u32 = 60;
 
 /// The CPU's tuning knobs, one set per difficulty tier.
@@ -144,9 +144,9 @@ pub struct Cpu {
     cooldown: u32,
     /// The `y` the paddle is steering toward.
     target: f64,
-    /// Ticks until the CPU may spend another freeze; paces the spend so the
-    /// CPU wades its ice out over the rally rather than emptying the
-    /// inventory in one burst (ADR 0022).
+    /// Ticks until the CPU may spend another buff; paces the spend so the CPU
+    /// wades its shelf out over the rally rather than emptying the inventory
+    /// in one burst (ADR 0022, ADR 0024).
     spend_cooldown: u32,
 }
 
@@ -187,28 +187,53 @@ impl Cpu {
         // demand, per the tier's sense (ADR 0013).
         let target = self.powerup_target(state).unwrap_or(self.target);
         let mut input = steer(state.right_paddle.y, target);
-        // The spend (ADR 0022): press the action button when the CPU holds a
-        // freeze, a ball is closing on the human's plane, and the cooldown has
+        // The spend (ADR 0022, ADR 0024): press the action button when the
+        // buff at the front of the bank has its moment and the cooldown has
         // elapsed. The sim spends on the press edge, so one press spends one
-        // freeze; the cooldown paces the presses.
+        // buff; the cooldown paces the presses.
         if self.spend_cooldown > 0 {
             self.spend_cooldown -= 1;
-        } else if self.spends_ice(state) {
+        } else if self.wants_to_spend(state) {
             input.action = true;
             self.spend_cooldown = SPEND_COOLDOWN_TICKS;
         }
         input
     }
 
-    /// Whether the CPU should spend a freeze this tick: the buff it would spend
-    /// — the oldest in the bank, since the spend is first-in first-out (ADR
-    /// 0023) — is a freeze, and a ball is closing on the human's plane. Every
-    /// tier spends what it holds; the sense gates the chase, not the spend (ADR
-    /// 0022). The CPU wields only the ice for now: it presses only when ice sits
-    /// at the front of the bank, never spending a buff it has not learned.
-    fn spends_ice(&self, state: &GameState) -> bool {
-        state.right_paddle.buffs.first() == Some(&BuffKind::Freeze)
-            && state.balls.iter().any(|ball| ball.vel.x < 0.0)
+    /// Whether the CPU should press the action button this tick: the buff it
+    /// would spend — the oldest in the bank, since the spend is first-in first-
+    /// out (ADR 0023) — is one whose moment has come (ADR 0024). Every tier
+    /// wields the whole shelf it holds; the sense gates the chase, not the
+    /// spend (ADR 0022).
+    fn wants_to_spend(&self, state: &GameState) -> bool {
+        let Some(&front) = state.right_paddle.buffs.first() else {
+            return false;
+        };
+        match front {
+            // Ice: the offensive moment — a ball is closing on the human's
+            // plane, so the icicle lands where the human must defend.
+            BuffKind::Freeze => state.balls.iter().any(|ball| ball.vel.x < 0.0),
+            // Rapid: the defensive moment — a ball is closing on the CPU's own
+            // plane, so the burst of speed covers the ground.
+            BuffKind::Rapid => state.balls.iter().any(|ball| ball.vel.x > 0.0),
+            // Shield: a paddle-sprung power-up is drifting toward the CPU's
+            // plane, so the window turns it aside.
+            BuffKind::Shield => state.power_ups.iter().any(|power_up| {
+                !power_up.kind.sprung_by_ball() && power_up.pos.x >= COURT_WIDTH / 2.0
+            }),
+            // Nitro: the rally favours the CPU — a ball is closing on the
+            // human and none is closing on the CPU, so the court-wide burst
+            // hastens the threat without hastening the oncoming one.
+            BuffKind::Nitro => {
+                let closing_on_human = state.balls.iter().any(|ball| ball.vel.x < 0.0);
+                let closing_on_self = state.balls.iter().any(|ball| ball.vel.x > 0.0);
+                closing_on_human && !closing_on_self
+            }
+            // Fireball: the point in the bank — spend it whenever one sits at
+            // the front and none is already in flight, since a landing wins
+            // the point outright.
+            BuffKind::Fireball => state.fireballs.is_empty(),
+        }
     }
 
     /// The drop's demand on the paddle, if this tier's sense acts on the drop
@@ -384,7 +409,7 @@ fn intercept_y(ball: &Ball) -> f64 {
 mod tests {
     use super::*;
     use crate::sim::{BALL_RADIUS, PADDLE_HEIGHT, POWERUP_LIFETIME_TICKS, tick};
-    use crate::state::{BuffKind, BuffPickup, MatchStatus, PowerUp, PowerUpKind, Vec2};
+    use crate::state::{BuffKind, BuffPickup, Fireball, MatchStatus, PowerUp, PowerUpKind, Vec2};
 
     fn playing() -> GameState {
         let mut state = GameState::new();
@@ -711,7 +736,7 @@ mod tests {
         assert!(medium < 13.0, "the wary tier holds the ball's demand");
     }
 
-    // --- The CPU's ice: bank and spend (ADR 0022) ---
+    // --- The CPU's shelf: bank and spend (ADR 0022, ADR 0024) ---
 
     #[test]
     fn the_cpu_spends_a_banked_freeze_when_the_ball_closes_on_the_human() {
@@ -760,6 +785,186 @@ mod tests {
     }
 
     #[test]
+    fn the_cpu_spends_rapid_when_a_ball_closes_on_itself() {
+        // The defensive moment: a ball is closing on the CPU's own plane, so
+        // the burst of speed covers the ground (ADR 0024).
+        let mut state = playing();
+        state.right_paddle.buffs.push(BuffKind::Rapid);
+        state.balls[0].pos = Vec2 { x: 20.0, y: 9.0 };
+        state.balls[0].vel = Vec2 { x: 16.0, y: 0.0 };
+        let mut cpu = Cpu::new(Difficulty::Hard, 42);
+        let input = cpu.input(&state);
+        assert!(input.action, "the CPU presses for the rapid");
+        tick(&mut state, Input::neutral(), input);
+        assert!(state.right_paddle.buffs.is_empty(), "the rapid was spent");
+    }
+
+    #[test]
+    fn the_cpu_holds_rapid_when_no_ball_closes_on_itself() {
+        // A ball travelling away from the CPU is no defensive moment: the CPU
+        // keeps the rapid for one that is closing on it.
+        let mut state = playing();
+        state.right_paddle.buffs.push(BuffKind::Rapid);
+        state.balls[0].pos = Vec2 { x: 12.0, y: 9.0 };
+        state.balls[0].vel = Vec2 { x: -16.0, y: 0.0 };
+        let mut cpu = Cpu::new(Difficulty::Hard, 42);
+        let input = cpu.input(&state);
+        assert!(!input.action, "the CPU holds the rapid");
+    }
+
+    #[test]
+    fn the_cpu_spends_shield_when_a_power_up_drifts_toward_it() {
+        // A paddle-sprung power-up is drifting toward the CPU's plane, so the
+        // window turns it aside (ADR 0024).
+        let mut state = playing();
+        state.right_paddle.buffs.push(BuffKind::Shield);
+        state.power_ups.push(PowerUp {
+            kind: PowerUpKind::PaddleLonger,
+            pos: Vec2 { x: 20.0, y: 9.0 },
+            ticks: 100,
+        });
+        let mut cpu = Cpu::new(Difficulty::Hard, 42);
+        let input = cpu.input(&state);
+        assert!(input.action, "the CPU presses for the shield");
+    }
+
+    #[test]
+    fn the_cpu_holds_shield_when_no_power_up_drifts_toward_it() {
+        // With no power-up drifting toward its plane, the shield stays banked.
+        let mut state = playing();
+        state.right_paddle.buffs.push(BuffKind::Shield);
+        let mut cpu = Cpu::new(Difficulty::Hard, 42);
+        let input = cpu.input(&state);
+        assert!(!input.action, "the CPU holds the shield");
+    }
+
+    #[test]
+    fn the_cpu_holds_shield_when_a_power_up_drifts_toward_the_human() {
+        // A paddle-sprung power-up on the human's half drifts away from the
+        // CPU, so it is no moment for the CPU's shield (ADR 0024).
+        let mut state = playing();
+        state.right_paddle.buffs.push(BuffKind::Shield);
+        state.power_ups.push(PowerUp {
+            kind: PowerUpKind::PaddleLonger,
+            pos: Vec2 { x: 8.0, y: 9.0 },
+            ticks: 100,
+        });
+        let mut cpu = Cpu::new(Difficulty::Hard, 42);
+        let input = cpu.input(&state);
+        assert!(!input.action, "the CPU does not shield a drop headed away");
+    }
+
+    #[test]
+    fn the_cpu_holds_shield_for_a_ball_sprung_power_up() {
+        // A ball-sprung drop sits still and is not the shield's to turn aside,
+        // even on the CPU's half (ADR 0023's scope, held by ADR 0024).
+        let mut state = playing();
+        state.right_paddle.buffs.push(BuffKind::Shield);
+        state.power_ups.push(PowerUp {
+            kind: PowerUpKind::BallFaster,
+            pos: Vec2 { x: 20.0, y: 9.0 },
+            ticks: 100,
+        });
+        let mut cpu = Cpu::new(Difficulty::Hard, 42);
+        let input = cpu.input(&state);
+        assert!(!input.action, "the shield does not turn a ball-sprung drop");
+    }
+
+    #[test]
+    fn the_cpu_spends_nitro_when_the_rally_favours_it() {
+        // A ball is closing on the human and none on the CPU: the court-wide
+        // burst hastens the threat without hastening the oncoming one.
+        let mut state = playing();
+        state.right_paddle.buffs.push(BuffKind::Nitro);
+        state.balls[0].pos = Vec2 { x: 20.0, y: 9.0 };
+        state.balls[0].vel = Vec2 { x: -16.0, y: 0.0 };
+        let mut cpu = Cpu::new(Difficulty::Hard, 42);
+        let input = cpu.input(&state);
+        assert!(input.action, "the CPU presses for the nitro");
+    }
+
+    #[test]
+    fn the_cpu_holds_nitro_when_a_ball_closes_on_it_too() {
+        // Two balls — one closing on each plane: the burst would hasten the
+        // oncoming one too, so the CPU keeps the nitro.
+        let mut state = playing();
+        state.right_paddle.buffs.push(BuffKind::Nitro);
+        state.balls[0].pos = Vec2 { x: 12.0, y: 7.0 };
+        state.balls[0].vel = Vec2 { x: -16.0, y: 0.0 };
+        state.balls.push(Ball {
+            pos: Vec2 { x: 20.0, y: 11.0 },
+            vel: Vec2 { x: 16.0, y: 0.0 },
+            toxic_ticks: 0,
+            spin: 0.0,
+        });
+        let mut cpu = Cpu::new(Difficulty::Hard, 42);
+        let input = cpu.input(&state);
+        assert!(!input.action, "the CPU holds the nitro");
+    }
+
+    #[test]
+    fn the_cpu_holds_nitro_when_no_ball_closes_on_the_human() {
+        // A ball travelling across the court — closing on neither plane — is no
+        // threat to hasten: the nitro waits for a rally that closes on the
+        // human (ADR 0024).
+        let mut state = playing();
+        state.right_paddle.buffs.push(BuffKind::Nitro);
+        state.balls[0].pos = Vec2 { x: 16.0, y: 9.0 };
+        state.balls[0].vel = Vec2 { x: 0.0, y: 16.0 };
+        let mut cpu = Cpu::new(Difficulty::Hard, 42);
+        let input = cpu.input(&state);
+        assert!(
+            !input.action,
+            "the CPU holds the nitro with no threat inbound"
+        );
+    }
+
+    #[test]
+    fn the_cpu_spends_fireball_when_one_sits_at_the_front() {
+        // The point in the bank: a landing wins the outright, so the CPU spends
+        // it whenever one sits at the front and none is in flight.
+        let mut state = playing();
+        state.right_paddle.buffs.push(BuffKind::Fireball);
+        let mut cpu = Cpu::new(Difficulty::Hard, 42);
+        let input = cpu.input(&state);
+        assert!(input.action, "the CPU presses for the fireball");
+    }
+
+    #[test]
+    fn the_cpu_holds_the_fireball_while_one_is_in_flight() {
+        // A fireball already crosses the court; spending another would be
+        // wasted, so the CPU waits for the landing.
+        let mut state = playing();
+        state.right_paddle.buffs.push(BuffKind::Fireball);
+        state.fireballs.push(Fireball {
+            pos: Vec2 { x: 24.0, y: 9.0 },
+            vel: Vec2 { x: -30.0, y: 0.0 },
+        });
+        let mut cpu = Cpu::new(Difficulty::Hard, 42);
+        let input = cpu.input(&state);
+        assert!(!input.action, "the CPU holds the fireball in flight");
+    }
+
+    #[test]
+    fn the_cpu_spends_the_front_buff_whatever_its_kind() {
+        // The spend stays first-in first-out: a rapid banked ahead of the ice
+        // is the one spent when its moment comes — the ice waits behind it.
+        let mut state = playing();
+        state.right_paddle.buffs = vec![BuffKind::Rapid, BuffKind::Freeze];
+        state.balls[0].pos = Vec2 { x: 20.0, y: 9.0 };
+        state.balls[0].vel = Vec2 { x: 16.0, y: 0.0 };
+        let mut cpu = Cpu::new(Difficulty::Hard, 42);
+        let input = cpu.input(&state);
+        assert!(input.action, "the CPU presses for the front buff");
+        tick(&mut state, Input::neutral(), input);
+        assert_eq!(
+            state.right_paddle.buffs,
+            vec![BuffKind::Freeze],
+            "the rapid at the front was spent, the ice waits"
+        );
+    }
+
+    #[test]
     fn the_spend_is_paced_not_dumped() {
         let mut state = playing();
         state.right_paddle.buffs = vec![BuffKind::Freeze; 3];
@@ -777,22 +982,20 @@ mod tests {
     }
 
     #[test]
-    fn the_cpu_spends_only_when_ice_sits_at_the_front() {
-        // The spend is first-in first-out, so the CPU presses only when the buff
-        // it would spend — the oldest — is the ice it wants (ADR 0023). A rapid
-        // banked ahead of the freeze keeps the CPU's hand off the button; ice at
-        // the front is what gets spent.
+    fn the_cpu_never_skips_ahead_in_the_bank() {
+        // The spend is first-in first-out (ADR 0023): the CPU presses only for
+        // the buff at the front, never reaching past it. Here a ball closes on
+        // the human — the moment the ice behind would use — but a rapid sits at
+        // the front and has no moment of its own, so the CPU holds the whole
+        // bank rather than skip to the ice (ADR 0024).
         let mut state = playing();
         state.right_paddle.buffs = vec![BuffKind::Rapid, BuffKind::Freeze];
         state.balls[0].vel = Vec2 { x: -16.0, y: 0.0 };
         let mut cpu = Cpu::new(Difficulty::Hard, 42);
         assert!(
             !cpu.input(&state).action,
-            "a rapid banked ahead of the freeze stays unspent"
+            "a rapid at the front is not skipped for the ice behind"
         );
-        // With the ice at the front, the CPU spends it.
-        state.right_paddle.buffs = vec![BuffKind::Freeze];
-        assert!(cpu.input(&state).action, "ice at the front is spent");
     }
 
     #[test]
