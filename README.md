@@ -35,6 +35,17 @@ in the browser.
 > button to fire an icicle that ices the far paddle where it stands — and the
 > bank survives the point
 > ([ADR 0020](docs/adr/0020-action-buffs.md)).
+> A decided point gets its highlight: the camera plays a move — a swoop, a
+> lean, a settle, a wide orbit — over the serve hold, and the ball tracking is
+> never given up
+> ([ADR 0021](docs/adr/0021-point-highlight.md)).
+> The CPU wields the ice too: every tier spends the freeze it holds when the
+> rally turns, while the tier sense still decides the chase
+> ([ADR 0022](docs/adr/0022-cpu-ice.md)).
+> The shelf grows: rapid, shield, nitro, and fireball join the bank, spent
+> first-in first-out whatever the kind — and a fireball that lands wins the
+> point outright
+> ([ADR 0023](docs/adr/0023-the-shelf-grows.md)).
 
 Two paddles, one ball, first to 11. Play online, hotseat, or against the CPU
 — on a 3D court that keeps growing.

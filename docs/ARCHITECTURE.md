@@ -192,3 +192,15 @@ the core to fixed-point integers — the public contract and API stay the same.
   the action button to fire an icicle that ices the far paddle where it stands;
   the bank survives the point, and the CPU sits this one out
   ([ADR 0020](./adr/0020-action-buffs.md)).
+- **14 — the point highlight:** done — a decided point cues the camera: four
+  choreographies play over the serve hold, each an offset from rest, so the
+  1:1 ball tracking is never given up
+  ([ADR 0021](./adr/0021-point-highlight.md)).
+- **15 — the cpu's ice:** done — every tier spends the freeze it holds when
+  the rally turns; the sense still decides the chase, so the easy tier stays
+  passive and beatable
+  ([ADR 0022](./adr/0022-cpu-ice.md)).
+- **16 — the shelf grows:** done — rapid, shield, nitro, and fireball join the
+  bank; the spend is first-in first-out whatever the kind, and a fireball that
+  lands wins the point outright
+  ([ADR 0023](./adr/0023-the-shelf-grows.md)).

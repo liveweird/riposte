@@ -108,3 +108,6 @@ Current ADRs:
 - **0018** — Bricks: the centre becomes a wall to break — the ball bounces off bricks and breaks them down; the wall erodes for the match.
 - **0019** — Spin: the paddle curls the ball — a moving paddle imparts signed spin at contact, the curl rotates the heading with the speed untouched, and the CPU models the curve.
 - **0020** — The action button and usable buffs: the court hands you ice — catch a freeze to bank it, spend it to fire an icicle that ices the far paddle; the bank survives the point.
+- **0021** — The point highlight: a decided point cues the camera — four choreographies play over the serve hold; the ball tracking is never given up.
+- **0022** — The CPU's ice: every tier spends the freeze it holds when the rally turns — the sense decides the chase, the spend is open.
+- **0023** — The shelf grows: rapid, shield, nitro, and fireball join the bank — first-in first-out spend; a fireball's landing wins the point.
