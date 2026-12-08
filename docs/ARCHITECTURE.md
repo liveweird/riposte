@@ -93,7 +93,8 @@ Two humans share one machine; no server is involved ([ADR 0004](./adr/0004-hotse
 1. The client loads `riposte-wasm` (the sim core compiled to WebAssembly) and
    creates a `Game`.
 2. A fixed-timestep loop in the browser ticks the core at `sim::TICK_RATE`,
-   feeding both paddles' keyboard intent (`W`/`S` left, arrows right).
+   feeding both paddles' keyboard intent (`W`/`S` left, arrows right; each
+   player's action button sits by their movement keys — the outer shift).
 3. The loop renders `Game::state_json` — shaped exactly like the server's
    `Snapshot` — through the same renderer, so one draw path covers both modes.
 4. A finished match is restarted by creating a fresh `Game` (the Rematch
@@ -186,3 +187,8 @@ the core to fixed-point integers — the public contract and API stay the same.
   signed spin at contact, a spinning ball bends in flight with its speed
   untouched, and the CPU's prediction forward-integrates the curve
   ([ADR 0019](./adr/0019-spin.md)).
+- **13 — the action button and usable buffs:** done — the court gains a
+  resource: catch a freeze to bank it in a per-player inventory, spend it with
+  the action button to fire an icicle that ices the far paddle where it stands;
+  the bank survives the point, and the CPU sits this one out
+  ([ADR 0020](./adr/0020-action-buffs.md)).

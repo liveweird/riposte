@@ -31,6 +31,13 @@ describe("paddleLook", () => {
     expect(look.color).not.toBe(0xf5f5f5);
   });
 
+  it("ices a paddle frozen by an icicle, even with no effects running", () => {
+    // The freeze is its own signal: frozen ticks alone frost the paddle.
+    const look = paddleLook([], 0, 60);
+    expect(look.opacity).toBeLessThan(1);
+    expect(look.color).not.toBe(0xf5f5f5);
+  });
+
   it("charges a sped-up paddle: hot and pulsing with the tick", () => {
     const effect = { kind: "paddle_faster" as const, ticks: 100 };
     const at = paddleLook([effect], 0);
@@ -235,6 +242,50 @@ describe("GameScene", () => {
     // The kinds differ: the gems are coloured by kind, so they read at a glance.
     const other = scene.powerUps[1].material as THREE.MeshStandardMaterial;
     expect(material.color.getHex()).not.toBe(other.color.getHex());
+  });
+
+  it("places one icy shard per icicle in flight, tipped where it flies", () => {
+    const scene = new GameScene(ASPECT);
+    scene.sync(
+      matchState({
+        icicles: [
+          { pos: { x: 10, y: 6 }, vel: { x: 30, y: 0 } },
+          { pos: { x: 20, y: 12 }, vel: { x: -30, y: 0 } },
+        ],
+      }),
+      new Effects(),
+    );
+    expect(scene.icicles).toHaveLength(2);
+    expect(scene.icicles[0].position.x).toBeCloseTo(10 - COURT_WIDTH / 2);
+    expect(scene.icicles[0].position.y).toBeCloseTo(6 - 9);
+    // A right-bound shard tips right; a left-bound one tips left.
+    expect(scene.icicles[0].rotation.z).toBeCloseTo(-Math.PI / 2);
+    expect(scene.icicles[1].rotation.z).toBeCloseTo(Math.PI / 2);
+    // A later snapshot with fewer icicles hides the surplus, never drops it.
+    scene.sync(
+      matchState({ icicles: [{ pos: { x: 10, y: 6 }, vel: { x: 30, y: 0 } }] }),
+      new Effects(),
+    );
+    expect(scene.icicles).toHaveLength(2);
+    expect(scene.icicles[0].visible).toBe(true);
+    expect(scene.icicles[1].visible).toBe(false);
+  });
+
+  it("places one frost gem per buff pickup, hiding the surplus", () => {
+    const scene = new GameScene(ASPECT);
+    scene.sync(
+      matchState({ buff_pickups: [{ kind: "freeze", pos: { x: 14, y: 8 }, ticks: 700 }] }),
+      new Effects(),
+    );
+    expect(scene.buffPickups).toHaveLength(1);
+    expect(scene.buffPickups[0].position.x).toBeCloseTo(14 - COURT_WIDTH / 2);
+    expect(scene.buffPickups[0].position.y).toBeCloseTo(8 - 9);
+    const material = scene.buffPickups[0].material as THREE.MeshStandardMaterial;
+    expect(material.emissiveIntensity).toBeGreaterThan(0);
+    // A later snapshot with no pickups hides the surplus, never drops it.
+    scene.sync(matchState(), new Effects());
+    expect(scene.buffPickups).toHaveLength(1);
+    expect(scene.buffPickups[0].visible).toBe(false);
   });
 
   it("raises the wall exactly while its paddle carries the effect", () => {

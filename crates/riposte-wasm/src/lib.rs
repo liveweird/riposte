@@ -64,16 +64,28 @@ impl Game {
     }
 
     /// Advance the simulation by exactly one tick with the given paddle inputs.
-    pub fn tick(&mut self, left_up: bool, left_down: bool, right_up: bool, right_down: bool) {
+    /// Each paddle carries its movement and its action button; the sim spends a
+    /// held usable buff on the action's press edge (ADR 0020).
+    pub fn tick(
+        &mut self,
+        left_up: bool,
+        left_down: bool,
+        left_action: bool,
+        right_up: bool,
+        right_down: bool,
+        right_action: bool,
+    ) {
         riposte_core::tick(
             &mut self.state,
             Input {
                 up: left_up,
                 down: left_down,
+                action: left_action,
             },
             Input {
                 up: right_up,
                 down: right_down,
+                action: right_action,
             },
         );
     }

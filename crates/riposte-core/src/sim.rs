@@ -5,8 +5,8 @@
 
 use crate::input::Input;
 use crate::state::{
-    ActiveEffect, Ball, Brick, GameState, MatchConfig, MatchStatus, Paddle, PowerUp, PowerUpKind,
-    Score, Vec2,
+    ActiveEffect, Ball, Brick, BuffKind, BuffPickup, GameState, Icicle, MatchConfig, MatchStatus,
+    Paddle, PowerUp, PowerUpKind, Score, Vec2,
 };
 
 /// Simulation ticks per second.
@@ -125,6 +125,23 @@ const SPIN_DECAY: f64 = 0.96;
 /// Below this the spin is dropped entirely, so a long flight ends unspun
 /// rather than curling forever (ADR 0019).
 const SPIN_EPSILON: f64 = 0.001;
+/// How long a frozen paddle is held still, in ticks (~1 s at the tick rate):
+/// an icicle that lands immobilises the far paddle for this long (ADR 0020).
+const FREEZE_TICKS: u32 = 60;
+/// The most usable buffs a paddle may hold at once (ADR 0020). A catch beyond
+/// the cap is wasted — the court does not stockpile past the inventory.
+const MAX_BUFFS: u32 = 3;
+/// An icicle flies at this speed, in court units per second (ADR 0020): quick
+/// enough to read as a projectile, slow enough to cross the court in about a
+/// second.
+const ICICLE_SPEED: f64 = 30.0;
+/// Ticks between buff-pickup spawn attempts, re-randomised each time (~10–15 s
+/// at the tick rate): usable buffs are rarer than power-ups (ADR 0020).
+const BUFF_SPAWN_MIN_TICKS: u32 = 600;
+/// Upper end of the buff-pickup spawn window.
+const BUFF_SPAWN_MAX_TICKS: u32 = 900;
+/// The most buff pickups on the court at once (ADR 0020).
+const MAX_BUFF_PICKUPS: u32 = 1;
 /// A brick's width and height, in court units (ADR 0018). The renderer draws
 /// each brick from the dimensions the snapshot carries, so these only shape
 /// the wall the simulation lays.
@@ -254,6 +271,8 @@ impl GameState {
             config.spawn_min_ticks,
             config.spawn_max_ticks,
         );
+        let buff_spawn_ticks =
+            rng_range(&mut spawn_rng, BUFF_SPAWN_MIN_TICKS, BUFF_SPAWN_MAX_TICKS);
         Self {
             tick: 0,
             status: MatchStatus::Waiting,
@@ -272,6 +291,9 @@ impl GameState {
             power_ups: Vec::new(),
             spawn_ticks,
             spawn_rng,
+            icicles: Vec::new(),
+            buff_pickups: Vec::new(),
+            buff_spawn_ticks,
             config,
         }
     }
@@ -313,6 +335,9 @@ fn centred_paddle() -> Paddle {
         y: COURT_HEIGHT / 2.0,
         height: PADDLE_HEIGHT,
         effects: Vec::new(),
+        buffs: Vec::new(),
+        frozen_ticks: 0,
+        action_held: false,
     }
 }
 
@@ -364,7 +389,14 @@ pub fn tick(state: &mut GameState, left: Input, right: Input) {
     step_effects(&mut state.right_paddle);
     let left_dy = move_paddle(&mut state.left_paddle, left, dt);
     let right_dy = move_paddle(&mut state.right_paddle, right, dt);
+    // A press of the action button spends a held buff: the sim acts on the
+    // rising edge, so holding the key spends one buff per press rather than
+    // emptying the inventory tick by tick (ADR 0020). The icicle leaves from
+    // the paddle's post-move position.
+    use_buffs(state, left, right);
     step_power_ups(state);
+    step_buff_pickups(state);
+    step_icicles(state, dt);
     if state.serve_ticks > 0 {
         state.serve_ticks -= 1;
         if state.serve_ticks == 0 {
@@ -383,7 +415,9 @@ pub fn tick(state: &mut GameState, left: Input, right: Input) {
         collect_ball_power_ups(state);
     }
     collect_paddle_power_ups(state);
+    collect_buff_pickups(state);
     waste_docked_power_ups(state);
+    waste_docked_buff_pickups(state);
     step_toxic(state);
 }
 
@@ -403,6 +437,11 @@ fn serve(state: &mut GameState) {
 /// applied — a moving paddle's displacement is what spins the ball at
 /// contact (ADR 0019).
 fn move_paddle(paddle: &mut Paddle, input: Input, dt: f64) -> f64 {
+    // A frozen paddle is held still: it does not move, and — its displacement
+    // being zero — it imparts no spin at contact (ADR 0020).
+    if paddle.frozen_ticks > 0 {
+        return 0.0;
+    }
     let direction = i8::from(input.up) - i8::from(input.down);
     let half = paddle.height / 2.0;
     let next = (paddle.y + f64::from(direction) * live_speed(paddle) * dt)
@@ -825,8 +864,13 @@ fn award(state: &mut GameState, right_scored: bool) {
     } else {
         state.score.left += 1;
     }
-    // The court clears on a point: every live power-up is removed.
+    // The court clears on a point: every live power-up is removed, and so is
+    // every icicle in flight and every buff pickup waiting to be caught. The
+    // paddles' banked buffs and running effects are player state, not court,
+    // and survive the point (ADR 0020).
     state.power_ups.clear();
+    state.icicles.clear();
+    state.buff_pickups.clear();
     let won = state.score.left >= state.config.winning_score
         || state.score.right >= state.config.winning_score;
     if won {
@@ -895,12 +939,170 @@ fn waste_docked_power_ups(state: &mut GameState) {
     });
 }
 
+/// Spend the usable buffs a paddle holds, on the press edge of the action
+/// button (ADR 0020). The edge is remembered per paddle, so holding the key
+/// spends one buff per press rather than emptying the inventory tick by tick.
+/// A press with an empty inventory does nothing.
+fn use_buffs(state: &mut GameState, left: Input, right: Input) {
+    spend_buff(&mut state.left_paddle, &mut state.icicles, left, Side::Left);
+    spend_buff(
+        &mut state.right_paddle,
+        &mut state.icicles,
+        right,
+        Side::Right,
+    );
+}
+
+/// One paddle's share of [`use_buffs`]: on the press edge, spend the first
+/// freeze buff in the inventory and fire an icicle from the paddle's plane
+/// toward the far one. The icicle's velocity points at the target, which is
+/// what [`step_icicles`] reads to know whom to freeze on arrival.
+fn spend_buff(paddle: &mut Paddle, icicles: &mut Vec<Icicle>, input: Input, side: Side) {
+    let pressed = input.action && !paddle.action_held;
+    paddle.action_held = input.action;
+    if !pressed {
+        return;
+    }
+    if let Some(index) = paddle
+        .buffs
+        .iter()
+        .position(|buff| *buff == BuffKind::Freeze)
+    {
+        paddle.buffs.remove(index);
+        let (x, dir) = match side {
+            Side::Left => (PADDLE_INSET, 1.0),
+            Side::Right => (COURT_WIDTH - PADDLE_INSET, -1.0),
+        };
+        icicles.push(Icicle {
+            pos: Vec2 { x, y: paddle.y },
+            vel: Vec2 {
+                x: dir * ICICLE_SPEED,
+                y: 0.0,
+            },
+        });
+    }
+}
+
+/// Step the buff-pickup court: age and drift the live pickups, expire them,
+/// and run the spawn cadence. Usable buffs are rarer than power-ups, so they
+/// drift on their own, slower cadence (ADR 0020).
+fn step_buff_pickups(state: &mut GameState) {
+    for buff_pickup in &mut state.buff_pickups {
+        buff_pickup.ticks = buff_pickup.ticks.saturating_sub(1);
+        drift_to_nearest_plane(&mut buff_pickup.pos);
+    }
+    state
+        .buff_pickups
+        .retain(|buff_pickup| buff_pickup.ticks > 0);
+    state.buff_spawn_ticks = state.buff_spawn_ticks.saturating_sub(1);
+    if state.buff_spawn_ticks == 0 {
+        if (state.buff_pickups.len() as u32) < MAX_BUFF_PICKUPS {
+            spawn_buff_pickup(state);
+        }
+        state.buff_spawn_ticks = rng_range(
+            &mut state.spawn_rng,
+            BUFF_SPAWN_MIN_TICKS,
+            BUFF_SPAWN_MAX_TICKS,
+        );
+    }
+}
+
+/// Place a new buff pickup on the court: a middle-band position at least
+/// [`MIN_SPAWN_DISTANCE`] from the power-ups and buff pickups already on court
+/// and clear of the brick wall.
+fn spawn_buff_pickup(state: &mut GameState) {
+    let avoid: Vec<Vec2> = state
+        .power_ups
+        .iter()
+        .map(|power_up| power_up.pos)
+        .chain(state.buff_pickups.iter().map(|buff_pickup| buff_pickup.pos))
+        .collect();
+    let pos = spawn_position(&avoid, &state.bricks, &mut state.spawn_rng);
+    state.buff_pickups.push(BuffPickup {
+        kind: BuffKind::Freeze,
+        pos,
+        ticks: state.config.power_up_lifetime_ticks,
+    });
+}
+
+/// Bank the buff pickups a paddle caught this tick: catching one stocks the
+/// inventory rather than firing an effect. A catch beyond the inventory cap is
+/// wasted — the court does not stockpile past it (ADR 0020).
+fn collect_buff_pickups(state: &mut GameState) {
+    let mut i = 0;
+    while i < state.buff_pickups.len() {
+        if let Some(side) = touched_by_paddle(
+            state,
+            state.buff_pickups[i].pos.x,
+            state.buff_pickups[i].pos.y,
+        ) {
+            let kind = state.buff_pickups.remove(i).kind;
+            let paddle = match side {
+                Side::Left => &mut state.left_paddle,
+                Side::Right => &mut state.right_paddle,
+            };
+            if (paddle.buffs.len() as u32) < MAX_BUFFS {
+                paddle.buffs.push(kind);
+            }
+            continue;
+        }
+        i += 1;
+    }
+}
+
+/// A buff pickup that has drifted to a paddle's plane is either caught by the
+/// paddle standing there — which ran just before this — or wasted, exactly as
+/// a power-up is.
+fn waste_docked_buff_pickups(state: &mut GameState) {
+    state.buff_pickups.retain(|buff_pickup| {
+        !near_plane(buff_pickup.pos.x, PADDLE_INSET)
+            && !near_plane(buff_pickup.pos.x, COURT_WIDTH - PADDLE_INSET)
+    });
+}
+
+/// Step the icicles in flight: move each straight toward the far paddle, and
+/// on arrival freeze that paddle where it stands. The icicle ignores walls,
+/// bricks, and the ball — it flies its straight line to the target plane and
+/// freezes whoever is there (ADR 0020).
+fn step_icicles(state: &mut GameState, dt: f64) {
+    let mut i = 0;
+    while i < state.icicles.len() {
+        let icicle = &mut state.icicles[i];
+        icicle.pos.x += icicle.vel.x * dt;
+        icicle.pos.y += icicle.vel.y * dt;
+        // Arrival is crossing the target's plane: an icicle flying right has
+        // reached the right paddle, one flying left the left one. The freeze
+        // lands regardless of the icicle's y — the target plane is the target.
+        let arrived = if icicle.vel.x > 0.0 {
+            icicle.pos.x >= COURT_WIDTH - PADDLE_INSET
+        } else {
+            icicle.pos.x <= PADDLE_INSET
+        };
+        if arrived {
+            let target = if icicle.vel.x > 0.0 {
+                &mut state.right_paddle
+            } else {
+                &mut state.left_paddle
+            };
+            target.frozen_ticks = FREEZE_TICKS;
+            state.icicles.remove(i);
+            continue;
+        }
+        i += 1;
+    }
+}
+
 /// Place a new power-up on the court: a random kind at a random middle-band
 /// position, at least [`MIN_SPAWN_DISTANCE`] from the others and clear of the
 /// brick wall.
 fn spawn_power_up(state: &mut GameState) {
     let kind = spawn_kind(&mut state.spawn_rng);
-    let pos = spawn_position(&state.power_ups, &state.bricks, &mut state.spawn_rng);
+    let avoid: Vec<Vec2> = state
+        .power_ups
+        .iter()
+        .map(|power_up| power_up.pos)
+        .collect();
+    let pos = spawn_position(&avoid, &state.bricks, &mut state.spawn_rng);
     state.power_ups.push(PowerUp {
         kind,
         pos,
@@ -926,9 +1128,11 @@ fn spawn_kind(seed: &mut u64) -> PowerUpKind {
 }
 
 /// Pick a spawn position in the middle band, retrying to keep it at least
-/// [`MIN_SPAWN_DISTANCE`] from the power-ups already on court and clear of the
-/// brick wall, so no drop ever hides inside a brick.
-fn spawn_position(existing: &[PowerUp], bricks: &[Brick], seed: &mut u64) -> Vec2 {
+/// [`MIN_SPAWN_DISTANCE`] from the pickups already on court and clear of the
+/// brick wall, so no drop ever hides inside a brick. `avoid` carries the
+/// positions to keep clear — power-ups for a power-up, and both kinds of
+/// pickup for a buff (ADR 0020).
+fn spawn_position(avoid: &[Vec2], bricks: &[Brick], seed: &mut u64) -> Vec2 {
     let mut candidate = Vec2 {
         x: SPAWN_X_MIN,
         y: SPAWN_Y_MIN,
@@ -938,8 +1142,8 @@ fn spawn_position(existing: &[PowerUp], bricks: &[Brick], seed: &mut u64) -> Vec
             x: rng_float(seed, SPAWN_X_MIN, SPAWN_X_MAX),
             y: rng_float(seed, SPAWN_Y_MIN, SPAWN_Y_MAX),
         };
-        let far_enough = existing.iter().all(|other| {
-            (other.pos.x - candidate.x).hypot(other.pos.y - candidate.y) >= MIN_SPAWN_DISTANCE
+        let far_enough = avoid.iter().all(|other| {
+            (other.x - candidate.x).hypot(other.y - candidate.y) >= MIN_SPAWN_DISTANCE
         });
         let clear_of_bricks = bricks.iter().all(|brick| {
             (candidate.x - brick.pos.x).abs() >= brick.width / 2.0 + POWERUP_RADIUS
@@ -1018,7 +1222,7 @@ fn collect_paddle_power_ups(state: &mut GameState) {
     while i < state.power_ups.len() {
         let power_up = state.power_ups[i];
         if !power_up.kind.sprung_by_ball()
-            && let Some(side) = touched_by_paddle(state, power_up)
+            && let Some(side) = touched_by_paddle(state, power_up.pos.x, power_up.pos.y)
         {
             state.power_ups.remove(i);
             match side {
@@ -1031,16 +1235,13 @@ fn collect_paddle_power_ups(state: &mut GameState) {
     }
 }
 
-/// Which paddle (if any) has reached a docked paddle power-up: the one whose
-/// plane the power-up has drifted to, with its live extent covering the
-/// power-up's y.
-fn touched_by_paddle(state: &GameState, power_up: PowerUp) -> Option<Side> {
-    if near_plane(power_up.pos.x, PADDLE_INSET) && paddle_covers(&state.left_paddle, power_up.pos.y)
-    {
+/// Which paddle (if any) has reached a docked pickup at `(x, y)`: the one whose
+/// plane the pickup has drifted to, with its live extent covering the pickup's
+/// y. Shared by power-up and buff-pickup collection (ADR 0020).
+fn touched_by_paddle(state: &GameState, x: f64, y: f64) -> Option<Side> {
+    if near_plane(x, PADDLE_INSET) && paddle_covers(&state.left_paddle, y) {
         Some(Side::Left)
-    } else if near_plane(power_up.pos.x, COURT_WIDTH - PADDLE_INSET)
-        && paddle_covers(&state.right_paddle, power_up.pos.y)
-    {
+    } else if near_plane(x, COURT_WIDTH - PADDLE_INSET) && paddle_covers(&state.right_paddle, y) {
         Some(Side::Right)
     } else {
         None
@@ -1087,13 +1288,15 @@ fn curse(paddle: &mut Paddle, config: &MatchConfig) {
 }
 
 /// Age the paddle's effects, drop the expired ones, and refresh the live
-/// height from whatever is still running.
+/// height from whatever is still running. A freeze ages here too, so the
+/// paddle is held still for exactly its duration (ADR 0020).
 fn step_effects(paddle: &mut Paddle) {
     for effect in &mut paddle.effects {
         effect.ticks = effect.ticks.saturating_sub(1);
     }
     paddle.effects.retain(|effect| effect.ticks > 0);
     paddle.height = live_height(paddle);
+    paddle.frozen_ticks = paddle.frozen_ticks.saturating_sub(1);
 }
 
 /// The paddle's live height: the base height times the running size effects'
@@ -1211,6 +1414,7 @@ mod tests {
                 Input {
                     up: true,
                     down: false,
+                    action: false,
                 },
                 Input::neutral(),
             );
@@ -1326,6 +1530,7 @@ mod tests {
             Input {
                 up: true,
                 down: false,
+                action: false,
             },
             Input::neutral(),
         );
@@ -2307,7 +2512,7 @@ mod tests {
     #[test]
     fn a_spawn_never_hides_inside_a_brick() {
         let bricks = brick_wall();
-        let existing: Vec<PowerUp> = Vec::new();
+        let existing: Vec<Vec2> = Vec::new();
         for seed in 1..=100u64 {
             let mut rng = seed;
             let pos = spawn_position(&existing, &bricks, &mut rng);
@@ -2344,6 +2549,7 @@ mod tests {
             Input {
                 up: true,
                 down: false,
+                action: false,
             },
             Input::neutral(),
         );
@@ -2541,5 +2747,332 @@ mod tests {
             .remove("spin");
         let back: GameState = serde_json::from_value(value).expect("deserialize");
         assert_eq!(back.balls[0].spin, 0.0);
+    }
+
+    // --- Milestone 13: usable buffs — catch, bank, and spend (ADR 0020) ---
+
+    #[test]
+    fn the_action_button_spends_one_buff_per_press() {
+        // The sim acts on the press edge, so holding the key spends one buff
+        // per press rather than emptying the inventory tick by tick.
+        let mut state = playing();
+        state.left_paddle.buffs = vec![BuffKind::Freeze, BuffKind::Freeze];
+        let press = Input {
+            up: false,
+            down: false,
+            action: true,
+        };
+        // First press: spend one buff, fire one icicle.
+        tick(&mut state, press, Input::neutral());
+        assert_eq!(
+            state.left_paddle.buffs.len(),
+            1,
+            "one press spends one buff"
+        );
+        assert_eq!(state.icicles.len(), 1, "the press fired an icicle");
+        // Hold the key down: no further spend.
+        tick(&mut state, press, Input::neutral());
+        assert_eq!(
+            state.left_paddle.buffs.len(),
+            1,
+            "holding spends nothing more"
+        );
+        assert_eq!(state.icicles.len(), 1, "holding fires nothing more");
+        // Release, then press again: spend one more.
+        tick(&mut state, Input::neutral(), Input::neutral());
+        tick(&mut state, press, Input::neutral());
+        assert_eq!(
+            state.left_paddle.buffs.len(),
+            0,
+            "a second press spends one more"
+        );
+        assert_eq!(
+            state.icicles.len(),
+            2,
+            "a second press fires another icicle"
+        );
+    }
+
+    #[test]
+    fn a_press_with_an_empty_inventory_does_nothing() {
+        // No buff held: the press is a no-op, not a panic or a stray icicle.
+        let mut state = playing();
+        tick(
+            &mut state,
+            Input {
+                up: false,
+                down: false,
+                action: true,
+            },
+            Input::neutral(),
+        );
+        assert!(state.left_paddle.buffs.is_empty(), "no buff to spend");
+        assert!(state.icicles.is_empty(), "nothing fired");
+    }
+
+    #[test]
+    fn an_icicle_freezes_the_far_paddle_on_arrival() {
+        // An icicle just short of the right paddle's plane, flying right. Its
+        // y is deliberately unlike the paddle's: the freeze lands on arrival
+        // regardless of y — the target plane is the target.
+        let mut state = playing();
+        state.icicles.push(Icicle {
+            pos: Vec2 {
+                x: COURT_WIDTH - PADDLE_INSET - 0.1,
+                y: 5.0,
+            },
+            vel: Vec2 {
+                x: ICICLE_SPEED,
+                y: 0.0,
+            },
+        });
+        tick(&mut state, Input::neutral(), Input::neutral());
+        assert!(
+            state.icicles.is_empty(),
+            "the icicle arrived and was removed"
+        );
+        assert_eq!(
+            state.right_paddle.frozen_ticks, FREEZE_TICKS,
+            "the far paddle is frozen for its duration"
+        );
+    }
+
+    #[test]
+    fn a_frozen_paddle_cannot_move() {
+        // A frozen paddle is held still: movement input is ignored for the
+        // duration of the freeze.
+        let mut state = playing();
+        state.right_paddle.frozen_ticks = FREEZE_TICKS;
+        let y = state.right_paddle.y;
+        let up = Input {
+            up: true,
+            down: false,
+            action: false,
+        };
+        for _ in 0..FREEZE_TICKS / 2 {
+            tick(&mut state, Input::neutral(), up);
+        }
+        assert_eq!(state.right_paddle.y, y, "the frozen paddle does not move");
+    }
+
+    #[test]
+    fn a_caught_buff_pickup_is_banked() {
+        // A buff pickup docked at the left paddle's plane, at the paddle's y,
+        // is caught and banked into the inventory rather than fired.
+        let mut state = playing();
+        state.buff_pickups.push(BuffPickup {
+            kind: BuffKind::Freeze,
+            pos: Vec2 {
+                x: PADDLE_INSET,
+                y: state.left_paddle.y,
+            },
+            ticks: 100,
+        });
+        tick(&mut state, Input::neutral(), Input::neutral());
+        assert_eq!(
+            state.left_paddle.buffs,
+            vec![BuffKind::Freeze],
+            "the catch banked the buff"
+        );
+        assert!(state.buff_pickups.is_empty(), "the pickup was consumed");
+    }
+
+    #[test]
+    fn a_catch_beyond_the_inventory_cap_is_wasted() {
+        // A full inventory does not stockpile past the cap: the catch is
+        // consumed, but the bank does not grow.
+        let mut state = playing();
+        state.left_paddle.buffs = vec![BuffKind::Freeze; MAX_BUFFS as usize];
+        state.buff_pickups.push(BuffPickup {
+            kind: BuffKind::Freeze,
+            pos: Vec2 {
+                x: PADDLE_INSET,
+                y: state.left_paddle.y,
+            },
+            ticks: 100,
+        });
+        tick(&mut state, Input::neutral(), Input::neutral());
+        assert_eq!(
+            state.left_paddle.buffs.len(),
+            MAX_BUFFS as usize,
+            "the full inventory did not grow"
+        );
+        assert!(
+            state.buff_pickups.is_empty(),
+            "the pickup was still consumed"
+        );
+    }
+
+    #[test]
+    fn a_point_clears_the_court_but_keeps_the_players_assets() {
+        // On a point the court clears — every icicle in flight and every buff
+        // pickup waiting — while the paddles' banked buffs and running freeze
+        // are player state and survive (ADR 0020).
+        let mut state = playing();
+        state.left_paddle.buffs = vec![BuffKind::Freeze];
+        state.left_paddle.frozen_ticks = 30;
+        state.icicles.push(Icicle {
+            pos: Vec2 { x: 16.0, y: 9.0 },
+            vel: Vec2 {
+                x: ICICLE_SPEED,
+                y: 0.0,
+            },
+        });
+        state.buff_pickups.push(BuffPickup {
+            kind: BuffKind::Freeze,
+            pos: Vec2 { x: 16.0, y: 5.0 },
+            ticks: 100,
+        });
+        // A ball leaving the left edge scores the point for the right. Its y
+        // sits well clear of the centred paddle, so it exits rather than
+        // bouncing back into play.
+        state.balls[0].pos = Vec2 { x: -0.1, y: 1.0 };
+        state.balls[0].vel = Vec2 {
+            x: -BALL_SPEED,
+            y: 0.0,
+        };
+        tick(&mut state, Input::neutral(), Input::neutral());
+        assert!(state.icicles.is_empty(), "the point cleared the icicles");
+        assert!(
+            state.buff_pickups.is_empty(),
+            "the point cleared the buff pickups"
+        );
+        assert_eq!(
+            state.left_paddle.buffs,
+            vec![BuffKind::Freeze],
+            "the banked buff survived the point"
+        );
+        // The freeze aged one tick on the way through, but was not cleared.
+        assert_eq!(
+            state.left_paddle.frozen_ticks, 29,
+            "the freeze survived the point"
+        );
+    }
+
+    #[test]
+    fn a_snapshot_without_buffs_parses_as_an_ordinary_match() {
+        // The wire keeps pre-buff snapshots parseable: a state serialised
+        // before the buff fields existed reads back with empty inventories,
+        // no freeze, and no icicles — the client's reconcile keeps re-anchoring
+        // instead of silently dropping it.
+        let state = GameState::new();
+        let mut value = serde_json::to_value(&state).expect("serialize");
+        let root = value.as_object_mut().expect("an object");
+        root.remove("icicles");
+        root.remove("buff_pickups");
+        root.remove("buff_spawn_ticks");
+        for paddle in ["left_paddle", "right_paddle"] {
+            let paddle = root
+                .get_mut(paddle)
+                .and_then(|paddle| paddle.as_object_mut())
+                .expect("a paddle");
+            paddle.remove("buffs");
+            paddle.remove("frozen_ticks");
+            paddle.remove("action_held");
+        }
+        let back: GameState = serde_json::from_value(value).expect("deserialize");
+        assert!(back.icicles.is_empty(), "no icicles by default");
+        assert!(back.buff_pickups.is_empty(), "no buff pickups by default");
+        assert_eq!(
+            back.buff_spawn_ticks, 0,
+            "the spawn cadence defaults to zero"
+        );
+        assert!(back.left_paddle.buffs.is_empty(), "an empty inventory");
+        assert!(back.right_paddle.buffs.is_empty(), "an empty inventory");
+        assert_eq!(back.left_paddle.frozen_ticks, 0, "not frozen");
+        assert!(!back.left_paddle.action_held, "the action button is up");
+    }
+
+    #[test]
+    fn a_freeze_expires_and_the_paddle_moves_again() {
+        // The freeze is a clock, not a life sentence: once it ages out the
+        // paddle is free to move again (ADR 0020).
+        let mut state = playing();
+        state.right_paddle.frozen_ticks = FREEZE_TICKS;
+        let y = state.right_paddle.y;
+        let up = Input {
+            up: true,
+            down: false,
+            action: false,
+        };
+        for _ in 0..FREEZE_TICKS + 1 {
+            tick(&mut state, Input::neutral(), up);
+        }
+        assert_eq!(state.right_paddle.frozen_ticks, 0, "the freeze aged out");
+        assert_ne!(state.right_paddle.y, y, "the paddle moves once free");
+    }
+
+    #[test]
+    fn an_icicle_flying_left_freezes_the_left_paddle() {
+        // The mirror of the rightward arrival: an icicle just right of the left
+        // paddle's plane, flying left, freezes the left paddle on arrival. Its
+        // y is again deliberately unlike the paddle's — the target plane is the
+        // target.
+        let mut state = playing();
+        state.icicles.push(Icicle {
+            pos: Vec2 {
+                x: PADDLE_INSET + 0.1,
+                y: 5.0,
+            },
+            vel: Vec2 {
+                x: -ICICLE_SPEED,
+                y: 0.0,
+            },
+        });
+        tick(&mut state, Input::neutral(), Input::neutral());
+        assert!(
+            state.icicles.is_empty(),
+            "the icicle arrived and was removed"
+        );
+        assert_eq!(
+            state.left_paddle.frozen_ticks, FREEZE_TICKS,
+            "the far paddle is frozen for its duration"
+        );
+    }
+
+    #[test]
+    fn the_right_paddle_fires_an_icicle_that_flies_left() {
+        // The spend path is symmetric: the right paddle's press fires an
+        // icicle toward the left, the velocity sign pointing the other way
+        // (ADR 0020).
+        let mut state = playing();
+        state.right_paddle.buffs = vec![BuffKind::Freeze];
+        let press = Input {
+            up: false,
+            down: false,
+            action: true,
+        };
+        tick(&mut state, Input::neutral(), press);
+        assert_eq!(
+            state.right_paddle.buffs.len(),
+            0,
+            "the press spent the buff"
+        );
+        assert_eq!(state.icicles.len(), 1, "the press fired an icicle");
+        assert!(
+            state.icicles[0].vel.x < 0.0,
+            "the icicle flies left, toward the far paddle"
+        );
+    }
+
+    #[test]
+    fn a_buff_pickup_spawns_on_the_cadence() {
+        // Usable buffs are rarer than power-ups, but they drop on a cadence of
+        // their own (ADR 0020).
+        let mut state = playing();
+        state.buff_spawn_ticks = 1;
+        tick(&mut state, Input::neutral(), Input::neutral());
+        assert_eq!(state.buff_pickups.len(), 1, "the cadence spawns one");
+        let pickup = state.buff_pickups[0];
+        assert_eq!(pickup.kind, BuffKind::Freeze, "freeze is the usable buff");
+        assert!(
+            (SPAWN_X_MIN..=SPAWN_X_MAX).contains(&pickup.pos.x),
+            "the spawn sits in the middle band"
+        );
+        assert!(
+            (SPAWN_Y_MIN..=SPAWN_Y_MAX).contains(&pickup.pos.y),
+            "the spawn sits in the middle band"
+        );
+        assert_eq!(pickup.ticks, POWERUP_LIFETIME_TICKS, "it starts full-lived");
     }
 }

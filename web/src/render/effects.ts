@@ -28,9 +28,15 @@ const SCORE_COUNT = 30;
 const SCORE_SPEED = 12;
 const COLLECT_COUNT = 16;
 const COLLECT_SPEED = 7;
+const ICICLE_FIRE_COUNT = 12;
+const ICICLE_FIRE_SPEED = 8;
+const FREEZE_COUNT = 22;
+const FREEZE_SPEED = 11;
 const SHAKE_DECAY = 3.2;
 const PADDLE_HIT_SHAKE = 0.25;
 const SCORE_SHAKE = 1;
+const ICICLE_FIRE_SHAKE = 0.2;
+const FREEZE_SHAKE = 0.5;
 
 /**
  * The juice state: ball trail, event particles, and screen shake.
@@ -75,6 +81,18 @@ export class Effects {
         // The spring itself: a burst where the power-up stood. No shake —
         // the court's moment, not the court's earthquake.
         this.#burst(event.at, COLLECT_COUNT, COLLECT_SPEED);
+        break;
+      case "icicle-fired":
+        // The launch: a cold spray from the paddle's plane and a light jolt —
+        // the shot leaving, not the court shaking.
+        this.#burst(event.at, ICICLE_FIRE_COUNT, ICICLE_FIRE_SPEED);
+        this.#addShake(ICICLE_FIRE_SHAKE);
+        break;
+      case "freeze-landed":
+        // The impact: a hard frost burst and a real shake — a paddle locked in
+        // ice is the court's event, not a murmur.
+        this.#burst(event.at, FREEZE_COUNT, FREEZE_SPEED);
+        this.#addShake(FREEZE_SHAKE);
         break;
     }
   }

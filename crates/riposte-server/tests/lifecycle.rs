@@ -96,8 +96,8 @@ async fn rematch(ws: &mut WsStream) {
 }
 
 /// Send one tick's input for this paddle.
-async fn send_input(ws: &mut WsStream, up: bool, down: bool) {
-    send(ws, &ClientMessage::Input { up, down }).await;
+async fn send_input(ws: &mut WsStream, up: bool, down: bool, action: bool) {
+    send(ws, &ClientMessage::Input { up, down, action }).await;
 }
 
 /// Serialise a client message and write it to the socket.
@@ -319,7 +319,7 @@ async fn input_moves_the_senders_paddle() {
     ready(&mut guest, true).await;
 
     // The guest is the right paddle; hold "up" and watch it climb.
-    send_input(&mut guest, true, false).await;
+    send_input(&mut guest, true, false, false).await;
     let (_, message) = read_until(guest, |message| {
         matches!(
             message,
@@ -430,7 +430,7 @@ async fn a_rematch_returns_an_online_room_to_its_lobby() {
 
     // The guest holds "down": the serve travels right, the paddle moves
     // away, and the point ends the match.
-    send_input(&mut guest, false, true).await;
+    send_input(&mut guest, false, true, false).await;
     let (mut guest, _) = read_until(guest, is_finished).await;
 
     // The rematch returns the room to its lobby: both must mark ready again.
@@ -466,7 +466,7 @@ async fn a_cpu_rematch_restarts_at_once() {
 
     // The serve goes toward the human, who holds "down": the paddle moves
     // away and the point ends the match.
-    send_input(&mut ws, false, true).await;
+    send_input(&mut ws, false, true, false).await;
     let (mut ws, _) = read_until(ws, is_finished).await;
 
     // The CPU room restarts at once: the policy needs no consent.

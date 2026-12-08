@@ -37,8 +37,9 @@ pub enum ClientMessage {
     /// Ask for a rematch: the same room and rules, a fresh match. An online
     /// room returns to its lobby; a CPU room restarts at once.
     Rematch,
-    /// This tick's input for the sender's paddle.
-    Input { up: bool, down: bool },
+    /// This tick's input for the sender's paddle. The action button spends a
+    /// held usable buff; the sim acts on its press edge (ADR 0020).
+    Input { up: bool, down: bool, action: bool },
     /// Keep-alive probe; the server answers with [`ServerMessage::Pong`].
     Ping { t: u64 },
 }
@@ -47,6 +48,12 @@ pub enum ClientMessage {
 ///
 /// Beyond these, everything a client needs (score, match end) is derivable
 /// from the snapshots (ADR 0012).
+// The Snapshot variant carries the whole court by design, so the enum is
+// sized by that payload; the other messages are small and rare. The state is
+// already mostly heap (its vectors), so boxing it would add an indirection
+// per snapshot without meaningfully shrinking what a message costs — a wash
+// at the tick rate, and not worth churning the wire for.
+#[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ServerMessage {
@@ -80,9 +87,11 @@ mod tests {
         let msg = ClientMessage::Input {
             up: true,
             down: false,
+            action: true,
         };
         let json = serde_json::to_string(&msg).expect("serialize");
         assert!(json.contains("\"type\":\"input\""));
+        assert!(json.contains("\"action\":true"), "the action rides along");
         let back: ClientMessage = serde_json::from_str(&json).expect("deserialize");
         assert_eq!(msg, back);
     }

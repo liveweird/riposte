@@ -35,7 +35,7 @@ fn a_fresh_game_is_waiting_and_centred() {
 #[test]
 fn ticking_before_start_is_a_no_op() {
     let mut game = Game::new();
-    game.tick(true, true, true, true);
+    game.tick(true, true, false, true, true, false);
     let value = parse(&game.state_json());
     assert_eq!(value["tick"], 0);
     assert_eq!(value["status"].as_str(), Some("Waiting"));
@@ -58,7 +58,10 @@ fn state_json_matches_the_server_snapshot_shape() {
         [
             "balls",
             "bricks",
+            "buff_pickups",
+            "buff_spawn_ticks",
             "config",
+            "icicles",
             "left_paddle",
             "power_ups",
             "right_paddle",
@@ -80,8 +83,14 @@ fn state_json_matches_the_server_snapshot_shape() {
     assert!(value["left_paddle"]["y"].is_number());
     assert!(value["left_paddle"]["height"].is_number());
     assert!(value["left_paddle"]["effects"].is_array());
+    assert!(value["left_paddle"]["buffs"].is_array());
+    assert!(value["left_paddle"]["frozen_ticks"].is_number());
+    assert!(value["left_paddle"]["action_held"].is_boolean());
     assert!(value["right_paddle"]["y"].is_number());
     assert!(value["power_ups"].is_array());
+    // The buff court rides with the state (ADR 0020).
+    assert!(value["icicles"].is_array());
+    assert!(value["buff_pickups"].is_array());
     // The rules ride with the state (ADR 0014).
     assert!(value["config"]["winning_score"].is_number());
     assert!(value["config"]["ball_speed"].is_number());
@@ -125,7 +134,7 @@ fn start_serves_right_and_ticks_advance_the_simulation() {
         .expect("the ball's velocity is a number");
     assert!(vx > 0.0, "serves right");
     for _ in 0..60 {
-        game.tick(false, false, false, false);
+        game.tick(false, false, false, false, false, false);
     }
     let value = parse(&game.state_json());
     assert_eq!(value["tick"], 60);
@@ -142,11 +151,38 @@ fn inputs_move_both_paddles() {
     let mut game = Game::new();
     game.start(true);
     for _ in 0..30 {
-        game.tick(true, false, true, false);
+        game.tick(true, false, false, true, false, false);
     }
     let value = parse(&game.state_json());
     assert!(number(&value, &["left_paddle", "y"]) > 9.0);
     assert!(number(&value, &["right_paddle", "y"]) > 9.0);
+}
+
+#[test]
+fn the_action_button_spends_a_buff_through_the_facade() {
+    // The facade has no buff setter, so a held buff arrives via a reconciled
+    // snapshot. Pressing the action button must reach the sim through the new
+    // sixth parameter: the buff is spent and an icicle fires (ADR 0020).
+    let mut game = Game::new();
+    game.start(true);
+    let mut value = parse(&game.state_json());
+    value["left_paddle"]["buffs"] = serde_json::json!(["freeze"]);
+    let json = serde_json::to_string(&value).expect("serialize");
+    assert!(game.reconcile(&json), "the snapshot must reconcile");
+    // Left paddle presses the action button; the right paddle is neutral.
+    game.tick(false, false, true, false, false, false);
+    let value = parse(&game.state_json());
+    assert!(
+        value["left_paddle"]["buffs"]
+            .as_array()
+            .expect("an array")
+            .is_empty(),
+        "the buff was spent"
+    );
+    assert!(
+        !value["icicles"].as_array().expect("an array").is_empty(),
+        "the icicle fired"
+    );
 }
 
 #[test]
@@ -157,7 +193,7 @@ fn reconcile_reanchors_to_the_authoritative_state() {
     let mut authoritative = Game::new();
     authoritative.start(true);
     for _ in 0..30 {
-        authoritative.tick(true, false, false, false);
+        authoritative.tick(true, false, false, false, false, false);
     }
     let json = authoritative.state_json();
 
@@ -165,7 +201,7 @@ fn reconcile_reanchors_to_the_authoritative_state() {
     assert!(local.reconcile(&json), "a server snapshot must reconcile");
     assert_eq!(local.state_json(), json);
     // The re-anchored game keeps simulating from the authoritative state.
-    local.tick(false, false, false, false);
+    local.tick(false, false, false, false, false, false);
     assert_ne!(local.state_json(), json);
 }
 
@@ -190,7 +226,7 @@ fn a_deterministic_match_reaches_finished() {
     game.start(true);
     let mut ticks = 0;
     loop {
-        game.tick(true, false, false, false);
+        game.tick(true, false, false, false, false, false);
         ticks += 1;
         let value = parse(&game.state_json());
         if value["status"].as_str() == Some("Finished") {
@@ -211,7 +247,7 @@ fn with_seed_replays_the_same_match() {
         let mut game = Game::with_seed(seed);
         game.start(true);
         for _ in 0..600 {
-            game.tick(false, false, false, false);
+            game.tick(false, false, false, false, false, false);
         }
         game.state_json()
     };

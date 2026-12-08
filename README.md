@@ -31,6 +31,10 @@ in the browser.
 > A moving paddle curls the ball with spin: the spinning ball bends in
 > flight, its speed untouched, and the CPU's prediction models the curve
 > ([ADR 0019](docs/adr/0019-spin.md)).
+> The court hands you ice: catch a freeze to bank it, spend it with the action
+> button to fire an icicle that ices the far paddle where it stands — and the
+> bank survives the point
+> ([ADR 0020](docs/adr/0020-action-buffs.md)).
 
 Two paddles, one ball, first to 11. Play online, hotseat, or against the CPU
 — on a 3D court that keeps growing.

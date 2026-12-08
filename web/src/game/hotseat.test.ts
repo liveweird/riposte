@@ -18,8 +18,15 @@ const { calls, FakeGame, setFinished } = vi.hoisted(() => {
     start(serveRight: boolean): void {
       calls.started.push(serveRight);
     }
-    tick(leftUp: boolean, leftDown: boolean, rightUp: boolean, rightDown: boolean): void {
-      calls.ticked.push([leftUp, leftDown, rightUp, rightDown]);
+    tick(
+      leftUp: boolean,
+      leftDown: boolean,
+      leftAction: boolean,
+      rightUp: boolean,
+      rightDown: boolean,
+      rightAction: boolean,
+    ): void {
+      calls.ticked.push([leftUp, leftDown, leftAction, rightUp, rightDown, rightAction]);
     }
     state_json(): string {
       return JSON.stringify({
@@ -27,14 +34,31 @@ const { calls, FakeGame, setFinished } = vi.hoisted(() => {
         status: finished ? "Finished" : "Playing",
         balls: [{ pos: { x: 16, y: 9 }, vel: { x: 16, y: 0 }, toxic_ticks: 0, spin: 0 }],
         bricks: [],
-        left_paddle: { y: 9, height: 4, effects: [] },
-        right_paddle: { y: 9, height: 4, effects: [] },
+        left_paddle: {
+          y: 9,
+          height: 4,
+          effects: [],
+          buffs: [],
+          frozen_ticks: 0,
+          action_held: false,
+        },
+        right_paddle: {
+          y: 9,
+          height: 4,
+          effects: [],
+          buffs: [],
+          frozen_ticks: 0,
+          action_held: false,
+        },
         score: { left: 0, right: 0 },
         serve_ticks: 0,
         serve_right: true,
         power_ups: [],
         spawn_ticks: 400,
         spawn_rng: 1,
+        icicles: [],
+        buff_pickups: [],
+        buff_spawn_ticks: 400,
         config: {},
       });
     }
@@ -114,9 +138,12 @@ describe("HotseatMatch", () => {
   it("passes both paddles' intent to the sim", async () => {
     const match = await HotseatMatch.create(DEFAULT_CONFIG);
     match.start();
-    match.setInputs({ up: true, down: false }, { up: false, down: true });
+    match.setInputs(
+      { up: true, down: false, action: true },
+      { up: false, down: true, action: true },
+    );
     match.advance(performance.now() + 40);
-    expect(calls.ticked[0]).toEqual([true, false, false, true]);
+    expect(calls.ticked[0]).toEqual([true, false, true, false, true, true]);
   });
 
   it("stops stepping once the match is finished", async () => {

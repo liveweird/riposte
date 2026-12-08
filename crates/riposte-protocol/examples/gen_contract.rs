@@ -6,8 +6,8 @@
 
 use riposte_core::Difficulty;
 use riposte_core::state::{
-    ActiveEffect, Ball, Brick, GameState, MatchConfig, MatchStatus, Paddle, PowerUp, PowerUpKind,
-    Score, Vec2,
+    ActiveEffect, Ball, Brick, BuffKind, BuffPickup, GameState, Icicle, MatchConfig, MatchStatus,
+    Paddle, PowerUp, PowerUpKind, Score, Vec2,
 };
 use riposte_protocol::{ClientMessage, ServerMessage};
 use ts_rs::{Config, TS};
@@ -28,8 +28,11 @@ fn main() {
     for def in [
         Vec2::decl(&cfg),
         PowerUpKind::decl(&cfg),
+        BuffKind::decl(&cfg),
         ActiveEffect::decl(&cfg),
         PowerUp::decl(&cfg),
+        BuffPickup::decl(&cfg),
+        Icicle::decl(&cfg),
         Ball::decl(&cfg),
         Brick::decl(&cfg),
         Paddle::decl(&cfg),

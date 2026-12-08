@@ -489,8 +489,8 @@ async fn handle_client_message(
         return false;
     };
     match serde_json::from_str::<ClientMessage>(&text) {
-        Ok(ClientMessage::Input { up, down }) => {
-            room.inner.lock().await.inputs[player] = Input { up, down };
+        Ok(ClientMessage::Input { up, down, action }) => {
+            room.inner.lock().await.inputs[player] = Input { up, down, action };
         }
         Ok(ClientMessage::Ping { t }) => {
             if !send(sink, &ServerMessage::Pong { t }).await {

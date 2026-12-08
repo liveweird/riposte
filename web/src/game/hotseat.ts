@@ -14,8 +14,8 @@ import { FixedTimestep } from "./fixed-timestep";
  */
 export class HotseatMatch {
   #game: Game;
-  #left: PaddleIntent = { up: false, down: false };
-  #right: PaddleIntent = { up: false, down: false };
+  #left: PaddleIntent = { up: false, down: false, action: false };
+  #right: PaddleIntent = { up: false, down: false, action: false };
   #clock = new FixedTimestep();
 
   private constructor(game: Game) {
@@ -42,8 +42,8 @@ export class HotseatMatch {
 
   /** Record each paddle's intent; consumed by the next {@link advance}. */
   setInputs(left: PaddleIntent, right: PaddleIntent): void {
-    this.#left = { up: left.up, down: left.down };
-    this.#right = { up: right.up, down: right.down };
+    this.#left = { up: left.up, down: left.down, action: left.action };
+    this.#right = { up: right.up, down: right.down, action: right.action };
   }
 
   /**
@@ -66,6 +66,13 @@ export class HotseatMatch {
   }
 
   #step(): void {
-    this.#game.tick(this.#left.up, this.#left.down, this.#right.up, this.#right.down);
+    this.#game.tick(
+      this.#left.up,
+      this.#left.down,
+      this.#left.action,
+      this.#right.up,
+      this.#right.down,
+      this.#right.action,
+    );
   }
 }

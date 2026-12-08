@@ -282,11 +282,14 @@ fn steer(paddle_y: f64, target: f64) -> Input {
         Input {
             up: true,
             down: false,
+            // The CPU does not spend buffs this slice (ADR 0020).
+            action: false,
         }
     } else if paddle_y - target > DEADBAND {
         Input {
             up: false,
             down: true,
+            action: false,
         }
     } else {
         Input::neutral()

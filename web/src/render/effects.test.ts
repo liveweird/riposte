@@ -6,6 +6,8 @@ const hit: GameEvent = { kind: "paddle-hit", side: "left", at: { x: 1.4, y: 9 } 
 const bounce: GameEvent = { kind: "wall-bounce", at: { x: 16, y: 0.4 } };
 const point: GameEvent = { kind: "score", scorer: "right", at: { x: 0, y: 9 } };
 const collect: GameEvent = { kind: "collected", at: { x: 12, y: 6 } };
+const icicleFired: GameEvent = { kind: "icicle-fired", at: { x: 1, y: 9 } };
+const freezeLanded: GameEvent = { kind: "freeze-landed", side: "right", at: { x: 31, y: 9 } };
 
 describe("Effects", () => {
   it("ages trail samples out", () => {
@@ -77,5 +79,21 @@ describe("Effects", () => {
     expect(effects.shake).toBe(1);
     effects.update(1);
     expect(effects.shake).toBe(0);
+  });
+
+  it("bursts and jolts lightly when an icicle is fired", () => {
+    const effects = new Effects();
+    effects.fire(icicleFired);
+    expect(effects.particles.length).toBeGreaterThan(0);
+    expect(effects.shake).toBeGreaterThan(0);
+  });
+
+  it("bursts hard and shakes the court when a freeze lands, harder than a launch", () => {
+    const freeze = new Effects();
+    freeze.fire(freezeLanded);
+    const launch = new Effects();
+    launch.fire(icicleFired);
+    expect(freeze.particles.length).toBeGreaterThan(0);
+    expect(freeze.shake).toBeGreaterThan(launch.shake);
   });
 });

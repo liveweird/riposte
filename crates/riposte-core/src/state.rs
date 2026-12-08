@@ -61,6 +61,23 @@ pub struct Paddle {
     pub height: f64,
     /// Power-up effects running on this paddle, each with its own timer.
     pub effects: Vec<ActiveEffect>,
+    /// The usable buffs this paddle holds, ready to spend with the action
+    /// button (ADR 0020). A usable buff is banked when it is caught and spent
+    /// later, at the player's chosen moment — unlike a power-up, which fires
+    /// the instant it is caught. `serde(default)` keeps pre-buff snapshots
+    /// parseable: a missing field means an empty inventory.
+    #[serde(default)]
+    pub buffs: Vec<BuffKind>,
+    /// Ticks this paddle is frozen for: while positive the paddle cannot move
+    /// (ADR 0020). An icicle sets this on arrival. `serde(default)` keeps
+    /// pre-freeze snapshots parseable.
+    #[serde(default)]
+    pub frozen_ticks: u32,
+    /// Whether the action button was held on the previous tick, so the sim
+    /// spends a buff on the press edge rather than every tick the key stays
+    /// down (ADR 0020). `serde(default)` keeps pre-action snapshots parseable.
+    #[serde(default)]
+    pub action_held: bool,
 }
 
 /// One power-up effect running on a paddle, with its own expiry timer.
@@ -111,6 +128,42 @@ pub struct PowerUp {
     pub pos: Vec2,
     /// Ticks left before it expires untouched.
     pub ticks: u32,
+}
+
+/// A usable buff: a consumable effect a player catches, banks, and spends with
+/// the action button (ADR 0020). Where a [`PowerUpKind`] fires the moment it is
+/// caught, a buff waits in the paddle's inventory until its player chooses to
+/// spend it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum BuffKind {
+    /// Fire an icicle that freezes the opponent's paddle where it lands.
+    Freeze,
+}
+
+/// A usable buff waiting on the court, to be caught and banked (ADR 0020). It
+/// drifts toward the nearer paddle like a paddle power-up, but catching it
+/// stocks the inventory rather than firing an effect.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, TS)]
+pub struct BuffPickup {
+    /// Which buff this is.
+    pub kind: BuffKind,
+    /// Where it sits — its centre.
+    pub pos: Vec2,
+    /// Ticks left before it expires untouched.
+    pub ticks: u32,
+}
+
+/// An icicle in flight toward the opponent's paddle (ADR 0020): the projectile
+/// a spent [`BuffKind::Freeze`] fires. It flies straight from the spender's
+/// plane and freezes the far paddle on arrival; a point clears it with the rest
+/// of the court.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, TS)]
+pub struct Icicle {
+    /// The icicle's position.
+    pub pos: Vec2,
+    /// The icicle's velocity, in court units per second.
+    pub vel: Vec2,
 }
 
 /// The rules a match is played with (ADR 0014).
@@ -219,6 +272,21 @@ pub struct GameState {
     /// from its seed. Seeded from the wall clock on the server and from
     /// `Math.random` in the browser.
     pub spawn_rng: u64,
+    /// The icicles in flight toward the paddles (ADR 0020): the projectiles a
+    /// spent freeze buff fires. `serde(default)` keeps pre-icicle snapshots
+    /// parseable: a missing field means no icicles, which is what those matches
+    /// had anyway.
+    #[serde(default)]
+    pub icicles: Vec<Icicle>,
+    /// The usable buffs waiting on the court, to be caught and banked (ADR
+    /// 0020). `serde(default)` keeps pre-buff snapshots parseable.
+    #[serde(default)]
+    pub buff_pickups: Vec<BuffPickup>,
+    /// Ticks until the next buff-pickup spawn attempt (ADR 0020), on its own
+    /// cadence from the power-up spawn. `serde(default)` keeps pre-buff
+    /// snapshots parseable.
+    #[serde(default)]
+    pub buff_spawn_ticks: u32,
     /// The rules this match is played with (ADR 0014). `serde(default)` keeps
     /// snapshots from before the config existed parseable: a missing config
     /// means the defaults, which is what those matches played with anyway.

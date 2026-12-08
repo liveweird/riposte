@@ -1,10 +1,14 @@
 import { KeyTracker, type PaddleIntent } from "./keys";
 
-// Two humans share one keyboard: W/S for the left paddle, arrows for the right.
+// Two humans share one keyboard: W/S for the left paddle, arrows for the
+// right. Each player's action button (ADR 0020) sits by their movement keys —
+// the outer shift each hand rests on — so neither reach crosses the other.
 const LEFT_UP = new Set(["KeyW"]);
 const LEFT_DOWN = new Set(["KeyS"]);
+const LEFT_ACTION = new Set(["ShiftLeft"]);
 const RIGHT_UP = new Set(["ArrowUp"]);
 const RIGHT_DOWN = new Set(["ArrowDown"]);
+const RIGHT_ACTION = new Set(["ShiftRight"]);
 
 /**
  * Reads both paddles' intent from one keyboard (hotseat mode).
@@ -13,8 +17,8 @@ const RIGHT_DOWN = new Set(["ArrowDown"]);
  * rather than receiving events, so this class only tracks key state.
  */
 export class HotseatKeyboard {
-  #left = new KeyTracker(LEFT_UP, LEFT_DOWN);
-  #right = new KeyTracker(RIGHT_UP, RIGHT_DOWN);
+  #left = new KeyTracker(LEFT_UP, LEFT_DOWN, LEFT_ACTION);
+  #right = new KeyTracker(RIGHT_UP, RIGHT_DOWN, RIGHT_ACTION);
 
   /** The left paddle's current intent. */
   get left(): PaddleIntent {

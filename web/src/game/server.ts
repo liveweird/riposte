@@ -21,7 +21,7 @@ import { FixedTimestep } from "./fixed-timestep";
  */
 export class ServerMatch {
   #game: Game;
-  #input: PaddleIntent = { up: false, down: false };
+  #input: PaddleIntent = { up: false, down: false, action: false };
   #playerId: number | null = null;
   #clock = new FixedTimestep();
 
@@ -50,7 +50,7 @@ export class ServerMatch {
 
   /** Record this player's intent; consumed by the next predicted tick. */
   setInput(intent: PaddleIntent): void {
-    this.#input = { up: intent.up, down: intent.down };
+    this.#input = { up: intent.up, down: intent.down, action: intent.action };
   }
 
   /**
@@ -80,13 +80,13 @@ export class ServerMatch {
   }
 
   #step(): void {
-    const { up, down } = this.#input;
+    const { up, down, action } = this.#input;
     // The opponent's paddle is held neutral: their input never reaches this
     // client (ADR 0005).
     if (this.#playerId === 0) {
-      this.#game.tick(up, down, false, false);
+      this.#game.tick(up, down, action, false, false, false);
     } else {
-      this.#game.tick(false, false, up, down);
+      this.#game.tick(false, false, false, up, down, action);
     }
   }
 }

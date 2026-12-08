@@ -62,6 +62,7 @@ fn swipe_spin(strength: f64) -> f64 {
         Input {
             up: true,
             down: false,
+            action: false,
         },
         Input::neutral(),
     );
@@ -276,11 +277,13 @@ fn steer(paddle_y: f64, target: f64) -> Input {
         Input {
             up: true,
             down: false,
+            action: false,
         }
     } else if paddle_y - target > DEADBAND {
         Input {
             up: false,
             down: true,
+            action: false,
         }
     } else {
         Input::neutral()

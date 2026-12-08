@@ -107,3 +107,4 @@ Current ADRs:
 - **0017** — Magnets: the paddle bends the rally — a field pulls or pushes the ball, the fields sum, the ceiling holds.
 - **0018** — Bricks: the centre becomes a wall to break — the ball bounces off bricks and breaks them down; the wall erodes for the match.
 - **0019** — Spin: the paddle curls the ball — a moving paddle imparts signed spin at contact, the curl rotates the heading with the speed untouched, and the CPU models the curve.
+- **0020** — The action button and usable buffs: the court hands you ice — catch a freeze to bank it, spend it to fire an icicle that ices the far paddle; the bank survives the point.

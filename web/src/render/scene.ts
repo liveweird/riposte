@@ -12,7 +12,7 @@ import {
   POWERUP_RADIUS,
   WALL_BEHIND,
 } from "../constants";
-import type { ActiveEffect, GameState, PowerUpKind } from "../protocol";
+import type { ActiveEffect, BuffKind, GameState, Paddle, PowerUpKind } from "../protocol";
 import { type CloudPoint, type Effects, PARTICLE_MAX, TRAIL_MAX } from "./effects";
 
 // Scene geometry and camera tuning (rendering-only choices; the sim treats the
@@ -100,6 +100,21 @@ const MAGNET_PULSE_RATE = 0.18;
 // simulation ticks.
 const BRICK_COLOR = 0xc0765a;
 const BRICK_DEPTH = 1.0;
+// The icicle and the buff pickup (ADR 0020): the icicle is an icy shard fired
+// from the paddle's plane that ices the far paddle on arrival; the buff pickup
+// is a frost gem waiting to be caught and banked. Both read cold and distinct
+// from the warm power-up gems, so the court tells the two apart at a glance.
+const ICICLE_RADIUS = 0.22;
+const ICICLE_LENGTH = 1.1;
+const ICICLE_COLOR = 0xcfeaff;
+const ICICLE_EMISSIVE = 0x66aaff;
+const ICICLE_EMISSIVE_INTENSITY = 0.8;
+const BUFF_RADIUS = 0.5;
+const BUFF_PULSE_RATE = 0.3;
+const BUFF_PULSE_SPAN = 0.1;
+const BUFF_COLORS: Record<BuffKind, number> = {
+  freeze: FROST_COLOR,
+};
 
 /** The look a paddle wears while its effects run: pure data, so the tests
  * pin it without a scene. */
@@ -146,18 +161,26 @@ function gemTint(effects: readonly ActiveEffect[]): number {
 }
 
 /**
- * What a paddle looks like while its effects run: frozen when slowed, charged
- * when sped up, tinted with the gem hues of everything else. Pure — effects
- * and tick in, look out — so the tests pin it without a scene.
+ * What a paddle looks like while its effects run: frosted when slowed or iced
+ * by an icicle, charged when sped up, tinted with the gem hues of everything
+ * else. Pure — effects, tick, and frozen ticks in, look out — so the tests pin
+ * it without a scene.
  */
-export function paddleLook(effects: readonly ActiveEffect[], tick: number): PaddleLook {
+export function paddleLook(
+  effects: readonly ActiveEffect[],
+  tick: number,
+  frozenTicks = 0,
+): PaddleLook {
   const slowed = effects.some((effect) => effect.kind === "paddle_slower");
   const charged = effects.some((effect) => effect.kind === "paddle_faster");
+  // An icicle's freeze locks the paddle in ice: it wears the same frost a
+  // slowed paddle wears, for a full stop rather than a slow one.
+  const frozen = frozenTicks > 0;
   let color = PADDLE_COLOR;
   let opacity = 1;
   let emissive = gemTint(effects);
   let emissiveIntensity = effects.length === 0 ? 0 : GLOW_INTENSITY;
-  if (slowed) {
+  if (slowed || frozen) {
     color = mixColor(PADDLE_COLOR, FROST_COLOR, FROST_MIX);
     opacity = FROST_OPACITY;
   }
@@ -197,6 +220,8 @@ export class GameScene {
   readonly powerUps: THREE.Mesh[] = [];
   readonly bricks: THREE.Mesh[] = [];
   readonly drips: THREE.Mesh[] = [];
+  readonly icicles: THREE.Mesh[] = [];
+  readonly buffPickups: THREE.Mesh[] = [];
   readonly leftWall: THREE.Mesh;
   readonly rightWall: THREE.Mesh;
   readonly leftMagnet: THREE.Mesh;
@@ -206,6 +231,7 @@ export class GameScene {
   #ballLight: THREE.PointLight;
   #ballGeometry: THREE.SphereGeometry;
   #brickGeometry: THREE.BoxGeometry;
+  #icicleGeometry: THREE.ConeGeometry;
   #cameraBase: THREE.Vector3;
 
   constructor(aspect: number) {
@@ -246,6 +272,9 @@ export class GameScene {
     // A unit block each brick is scaled to: the snapshot carries the size, so
     // one geometry serves every brick (ADR 0018).
     this.#brickGeometry = new THREE.BoxGeometry(1, 1, 1);
+    // One icy shard geometry serves every icicle; each mesh is rotated to point
+    // where it flies (ADR 0020).
+    this.#icicleGeometry = new THREE.ConeGeometry(ICICLE_RADIUS, ICICLE_LENGTH, 8);
     // The power-up walls stand behind each paddle's plane, rising exactly
     // while that paddle carries the wall effect (ADR 0013).
     this.leftWall = this.#powerUpWall();
@@ -289,13 +318,15 @@ export class GameScene {
       PADDLE_DEPTH / 2,
     );
     this.rightPaddle.scale.y = state.right_paddle.height / PADDLE_HEIGHT;
-    this.#applyPaddleLook(this.leftPaddle, state.left_paddle.effects, state.tick);
-    this.#applyPaddleLook(this.rightPaddle, state.right_paddle.effects, state.tick);
+    this.#applyPaddleLook(this.leftPaddle, state.left_paddle, state.tick);
+    this.#applyPaddleLook(this.rightPaddle, state.right_paddle, state.tick);
 
     this.#syncBalls(state, offsetX, offsetY);
     this.#syncPowerUps(state, offsetX, offsetY);
     this.#syncBricks(state, offsetX, offsetY);
     this.#syncDrips(state, offsetX, offsetY);
+    this.#syncIcicles(state, offsetX, offsetY);
+    this.#syncBuffPickups(state, offsetX, offsetY);
     this.#syncWalls(state);
     this.#syncMagnets(state, offsetX, offsetY);
 
@@ -316,10 +347,10 @@ export class GameScene {
     }
   }
 
-  /** Dress one paddle in the look its effects earn, from the pure {@link
-   * paddleLook}. */
-  #applyPaddleLook(mesh: THREE.Mesh, effects: readonly ActiveEffect[], tick: number): void {
-    const look = paddleLook(effects, tick);
+  /** Dress one paddle in the look its effects and freeze earn, from the pure
+   * {@link paddleLook}. */
+  #applyPaddleLook(mesh: THREE.Mesh, paddle: Paddle, tick: number): void {
+    const look = paddleLook(paddle.effects, tick, paddle.frozen_ticks);
     const material = mesh.material as THREE.MeshStandardMaterial;
     material.color.setHex(look.color);
     material.emissive.setHex(look.emissive);
@@ -475,6 +506,69 @@ export class GameScene {
     }
     for (let i = used; i < this.drips.length; i += 1) {
       this.drips[i].visible = false;
+    }
+  }
+
+  /** Place one icy shard per icicle in flight, tipped in the direction it
+   * flies (ADR 0020). The pool grows on demand and hides its surplus. */
+  #syncIcicles(state: GameState, offsetX: number, offsetY: number): void {
+    while (this.icicles.length < state.icicles.length) {
+      const mesh = new THREE.Mesh(
+        this.#icicleGeometry,
+        new THREE.MeshStandardMaterial({
+          color: ICICLE_COLOR,
+          emissive: ICICLE_EMISSIVE,
+          emissiveIntensity: ICICLE_EMISSIVE_INTENSITY,
+          roughness: 0.2,
+          metalness: 0.1,
+          transparent: true,
+          opacity: 0.9,
+        }),
+      );
+      this.icicles.push(mesh);
+      this.scene.add(mesh);
+    }
+    state.icicles.forEach((icicle, i) => {
+      const mesh = this.icicles[i];
+      mesh.visible = true;
+      mesh.position.set(icicle.pos.x - offsetX, icicle.pos.y - offsetY, BALL_HEIGHT);
+      // The shard points where it flies: right-bound icicles tip right, and
+      // left-bound ones tip left. A cone's tip sits at +y, so a quarter turn
+      // about z lays it along the flight path.
+      mesh.rotation.z = icicle.vel.x >= 0 ? -Math.PI / 2 : Math.PI / 2;
+    });
+    for (let i = state.icicles.length; i < this.icicles.length; i += 1) {
+      this.icicles[i].visible = false;
+    }
+  }
+
+  /** Place one frost gem per buff pickup waiting on the court (ADR 0020): a
+   * bankable buff, distinct from a power-up's instant gem by shape, hue, and a
+   * gentle pulse. The pool grows on demand and hides its surplus. */
+  #syncBuffPickups(state: GameState, offsetX: number, offsetY: number): void {
+    while (this.buffPickups.length < state.buff_pickups.length) {
+      const mesh = new THREE.Mesh(
+        new THREE.IcosahedronGeometry(BUFF_RADIUS),
+        new THREE.MeshStandardMaterial({ roughness: 0.3, metalness: 0.2 }),
+      );
+      this.buffPickups.push(mesh);
+      this.scene.add(mesh);
+    }
+    state.buff_pickups.forEach((buff, i) => {
+      const mesh = this.buffPickups[i];
+      mesh.visible = true;
+      mesh.position.set(buff.pos.x - offsetX, buff.pos.y - offsetY, BUFF_RADIUS);
+      const material = mesh.material as THREE.MeshStandardMaterial;
+      material.color.setHex(BUFF_COLORS[buff.kind]);
+      material.emissive.setHex(BUFF_COLORS[buff.kind]);
+      material.emissiveIntensity = POWERUP_EMISSIVE_INTENSITY;
+      // A banked buff pulses so it reads as "catch me", alive where a power-up
+      // stands steady.
+      const pulse = 0.5 + 0.5 * Math.sin(state.tick * BUFF_PULSE_RATE);
+      mesh.scale.setScalar(1 + BUFF_PULSE_SPAN * pulse);
+    });
+    for (let i = state.buff_pickups.length; i < this.buffPickups.length; i += 1) {
+      this.buffPickups[i].visible = false;
     }
   }
 

@@ -2,6 +2,7 @@ import {
   COURT_HEIGHT,
   COURT_WIDTH,
   MAX_BALL_SPEED,
+  PADDLE_INSET,
   PADDLE_POWERUP_DRIFT_SPEED,
   TICK_RATE,
 } from "../constants";
@@ -33,6 +34,10 @@ export interface CourtPoint {
  * vanishes with time left on its timer was collected; the timer tells the
  * two kinds of vanishing apart exactly.
  *
+ * An icicle (ADR 0020) is matched like a ball: one in flight with no
+ * predecessor in reach was fired this tick, and a paddle whose `frozen_ticks`
+ * leaves rest was just iced where it stands.
+ *
  * Two documented limitations: a wall bounce on the same tick as a point goes
  * unreported — the point's velocity reset overwrites the bounce's signature —
  * and the score burst covers the moment anyway; and a rebound off a
@@ -44,7 +49,9 @@ export type GameEvent =
   | { kind: "paddle-hit"; side: Side; at: CourtPoint }
   | { kind: "wall-bounce"; at: CourtPoint }
   | { kind: "score"; scorer: Side; at: CourtPoint }
-  | { kind: "collected"; at: CourtPoint };
+  | { kind: "collected"; at: CourtPoint }
+  | { kind: "icicle-fired"; at: CourtPoint }
+  | { kind: "freeze-landed"; side: Side; at: CourtPoint };
 
 /** Derive the juice triggers separating two consecutive snapshots. */
 export function deriveEvents(previous: GameState, current: GameState): GameEvent[] {
@@ -84,6 +91,36 @@ export function deriveEvents(previous: GameState, current: GameState): GameEvent
         at: { x: ball.pos.x, y: ball.pos.y },
       });
     }
+  }
+
+  // An icicle fired this tick has no predecessor in flight; icicles fly slower
+  // than the fastest ball, so the ball's reach bounds their travel too.
+  const claimedIcicles = new Set<number>();
+  for (const icicle of current.icicles) {
+    const predecessor = nearest(previous.icicles, icicle, claimedIcicles, reach);
+    if (predecessor === null) {
+      events.push({ kind: "icicle-fired", at: { x: icicle.pos.x, y: icicle.pos.y } });
+    } else {
+      claimedIcicles.add(predecessor);
+    }
+  }
+
+  // An icicle lands by freezing the far paddle where it stands: frozen_ticks
+  // leaving rest is the arrival, exactly once per landing. A point ages a
+  // frozen paddle but never ices one, so this cannot misfire on a score.
+  if (previous.left_paddle.frozen_ticks === 0 && current.left_paddle.frozen_ticks > 0) {
+    events.push({
+      kind: "freeze-landed",
+      side: "left",
+      at: { x: PADDLE_INSET, y: current.left_paddle.y },
+    });
+  }
+  if (previous.right_paddle.frozen_ticks === 0 && current.right_paddle.frozen_ticks > 0) {
+    events.push({
+      kind: "freeze-landed",
+      side: "right",
+      at: { x: COURT_WIDTH - PADDLE_INSET, y: current.right_paddle.y },
+    });
   }
 
   // A point is credited by comparing the score; the burst goes where the ball
@@ -135,11 +172,18 @@ export function deriveEvents(previous: GameState, current: GameState): GameEvent
   return events;
 }
 
-/** The index of the unclaimed previous ball nearest `ball`, within `reach`,
- * or `null` when none is in reach (the ball was spawned this tick). */
+/** Anything with a position, so balls and icicles share one matcher. */
+interface Positioned {
+  pos: CourtPoint;
+}
+
+/** The index of the unclaimed previous entity nearest `item`, within `reach`,
+ * or `null` when none is in reach (it arrived this tick). Shared by balls and
+ * icicles: both are matched by position alone, and both move slower than the
+ * fastest ball, so the ball's reach bounds their travel too. */
 function nearest(
-  previous: readonly Ball[],
-  ball: Ball,
+  previous: readonly Positioned[],
+  item: Positioned,
   claimed: ReadonlySet<number>,
   reach: number,
 ): number | null {
@@ -149,7 +193,7 @@ function nearest(
     if (claimed.has(index)) {
       return;
     }
-    const distance = Math.hypot(other.pos.x - ball.pos.x, other.pos.y - ball.pos.y);
+    const distance = Math.hypot(other.pos.x - item.pos.x, other.pos.y - item.pos.y);
     if (distance < bestDistance) {
       bestDistance = distance;
       best = index;

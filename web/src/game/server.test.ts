@@ -16,8 +16,15 @@ const { calls, FakeGame } = vi.hoisted(() => {
       calls.reconciled.push(json);
       return true;
     }
-    tick(leftUp: boolean, leftDown: boolean, rightUp: boolean, rightDown: boolean): void {
-      calls.ticked.push([leftUp, leftDown, rightUp, rightDown]);
+    tick(
+      leftUp: boolean,
+      leftDown: boolean,
+      leftAction: boolean,
+      rightUp: boolean,
+      rightDown: boolean,
+      rightAction: boolean,
+    ): void {
+      calls.ticked.push([leftUp, leftDown, leftAction, rightUp, rightDown, rightAction]);
     }
     state_json(): string {
       return JSON.stringify({
@@ -25,14 +32,31 @@ const { calls, FakeGame } = vi.hoisted(() => {
         status: "Playing",
         balls: [{ pos: { x: 16, y: 9 }, vel: { x: 16, y: 0 }, toxic_ticks: 0, spin: 0 }],
         bricks: [],
-        left_paddle: { y: 9, height: 4, effects: [] },
-        right_paddle: { y: 9, height: 4, effects: [] },
+        left_paddle: {
+          y: 9,
+          height: 4,
+          effects: [],
+          buffs: [],
+          frozen_ticks: 0,
+          action_held: false,
+        },
+        right_paddle: {
+          y: 9,
+          height: 4,
+          effects: [],
+          buffs: [],
+          frozen_ticks: 0,
+          action_held: false,
+        },
         score: { left: 0, right: 0 },
         serve_ticks: 0,
         serve_right: true,
         power_ups: [],
         spawn_ticks: 400,
         spawn_rng: 1,
+        icicles: [],
+        buff_pickups: [],
+        buff_spawn_ticks: 400,
         config: DEFAULT_CONFIG,
       });
     }
@@ -59,14 +83,17 @@ const snapshot = (): GameState => ({
   status: "Playing",
   balls: [{ pos: { x: 16, y: 9 }, vel: { x: 16, y: 0 }, toxic_ticks: 0, spin: 0 }],
   bricks: [],
-  left_paddle: { y: 9, height: 4, effects: [] },
-  right_paddle: { y: 9, height: 4, effects: [] },
+  left_paddle: { y: 9, height: 4, effects: [], buffs: [], frozen_ticks: 0, action_held: false },
+  right_paddle: { y: 9, height: 4, effects: [], buffs: [], frozen_ticks: 0, action_held: false },
   score: { left: 0, right: 0 },
   serve_ticks: 0,
   serve_right: true,
   power_ups: [],
   spawn_ticks: 400,
   spawn_rng: 1,
+  icicles: [],
+  buff_pickups: [],
+  buff_spawn_ticks: 400,
   config: DEFAULT_CONFIG,
 });
 
@@ -86,22 +113,22 @@ describe("ServerMatch", () => {
   it("steps the prediction with the player's own input, opponent neutral", async () => {
     const match = await ServerMatch.create(DEFAULT_CONFIG);
     match.setPlayer(0);
-    match.setInput({ up: true, down: false });
+    match.setInput({ up: true, down: false, action: false });
     match.advance(performance.now() + 40); // ~2 ticks at 60Hz
     expect(calls.ticked).toHaveLength(2);
     // Player 1 owns the left paddle; the right paddle is held neutral.
-    expect(calls.ticked[0]).toEqual([true, false, false, false]);
-    expect(calls.ticked[1]).toEqual([true, false, false, false]);
+    expect(calls.ticked[0]).toEqual([true, false, false, false, false, false]);
+    expect(calls.ticked[1]).toEqual([true, false, false, false, false, false]);
   });
 
   it("maps player 2 to the right paddle", async () => {
     const match = await ServerMatch.create(DEFAULT_CONFIG);
     match.setPlayer(1);
-    match.setInput({ up: false, down: true });
+    match.setInput({ up: false, down: true, action: false });
     match.advance(performance.now() + 40);
     expect(calls.ticked).toHaveLength(2);
     // Player 2 owns the right paddle; the left paddle is held neutral.
-    expect(calls.ticked[0]).toEqual([false, false, false, true]);
+    expect(calls.ticked[0]).toEqual([false, false, false, false, true, false]);
   });
 
   it("re-anchors to every authoritative snapshot", async () => {

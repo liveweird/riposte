@@ -16,6 +16,8 @@ export type PowerUpKind =
   | "magnet_attract"
   | "magnet_repel";
 
+export type BuffKind = "freeze";
+
 export type ActiveEffect = {
   /**
    * Which power-up the effect came from.
@@ -40,6 +42,32 @@ export type PowerUp = {
    * Ticks left before it expires untouched.
    */
   ticks: number;
+};
+
+export type BuffPickup = {
+  /**
+   * Which buff this is.
+   */
+  kind: BuffKind;
+  /**
+   * Where it sits — its centre.
+   */
+  pos: Vec2;
+  /**
+   * Ticks left before it expires untouched.
+   */
+  ticks: number;
+};
+
+export type Icicle = {
+  /**
+   * The icicle's position.
+   */
+  pos: Vec2;
+  /**
+   * The icicle's velocity, in court units per second.
+   */
+  vel: Vec2;
 };
 
 export type Ball = {
@@ -83,6 +111,26 @@ export type Paddle = {
    * Power-up effects running on this paddle, each with its own timer.
    */
   effects: Array<ActiveEffect>;
+  /**
+   * The usable buffs this paddle holds, ready to spend with the action
+   * button (ADR 0020). A usable buff is banked when it is caught and spent
+   * later, at the player's chosen moment — unlike a power-up, which fires
+   * the instant it is caught. `serde(default)` keeps pre-buff snapshots
+   * parseable: a missing field means an empty inventory.
+   */
+  buffs: Array<BuffKind>;
+  /**
+   * Ticks this paddle is frozen for: while positive the paddle cannot move
+   * (ADR 0020). An icicle sets this on arrival. `serde(default)` keeps
+   * pre-freeze snapshots parseable.
+   */
+  frozen_ticks: number;
+  /**
+   * Whether the action button was held on the previous tick, so the sim
+   * spends a buff on the press edge rather than every tick the key stays
+   * down (ADR 0020). `serde(default)` keeps pre-action snapshots parseable.
+   */
+  action_held: boolean;
 };
 
 export type Score = { left: number; right: number };
@@ -194,6 +242,24 @@ export type GameState = {
    */
   spawn_rng: number;
   /**
+   * The icicles in flight toward the paddles (ADR 0020): the projectiles a
+   * spent freeze buff fires. `serde(default)` keeps pre-icicle snapshots
+   * parseable: a missing field means no icicles, which is what those matches
+   * had anyway.
+   */
+  icicles: Array<Icicle>;
+  /**
+   * The usable buffs waiting on the court, to be caught and banked (ADR
+   * 0020). `serde(default)` keeps pre-buff snapshots parseable.
+   */
+  buff_pickups: Array<BuffPickup>;
+  /**
+   * Ticks until the next buff-pickup spawn attempt (ADR 0020), on its own
+   * cadence from the power-up spawn. `serde(default)` keeps pre-buff
+   * snapshots parseable.
+   */
+  buff_spawn_ticks: number;
+  /**
    * The rules this match is played with (ADR 0014). `serde(default)` keeps
    * snapshots from before the config existed parseable: a missing config
    * means the defaults, which is what those matches played with anyway.
@@ -209,7 +275,7 @@ export type ClientMessage =
   | { type: "join_cpu"; difficulty: Difficulty; config: MatchConfig }
   | { type: "ready"; ready: boolean }
   | { type: "rematch" }
-  | { type: "input"; up: boolean; down: boolean }
+  | { type: "input"; up: boolean; down: boolean; action: boolean }
   | { type: "ping"; t: number };
 
 export type ServerMessage =

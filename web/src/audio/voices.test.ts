@@ -9,6 +9,8 @@ const events: GameEvent[] = [
   { kind: "wall-bounce", at: { x: 16, y: 0.4 } },
   { kind: "score", scorer: "left", at: { x: 32, y: 3 } },
   { kind: "collected", at: { x: 12, y: 6 } },
+  { kind: "icicle-fired", at: { x: 1, y: 9 } },
+  { kind: "freeze-landed", side: "right", at: { x: 31, y: 9 } },
 ];
 
 describe("voiceFor", () => {
@@ -29,7 +31,7 @@ describe("voiceFor", () => {
     // A degenerate mapping (every event the same voice) would pass the sanity
     // pass above, so pin that the kinds differ by frequency.
     const freqs = new Map(events.map((event) => [event.kind, voiceFor(event).freq]));
-    expect(freqs.size).toBe(5);
-    expect(new Set(freqs.values()).size).toBe(5);
+    expect(freqs.size).toBe(7);
+    expect(new Set(freqs.values()).size).toBe(7);
   });
 });

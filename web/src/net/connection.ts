@@ -39,8 +39,8 @@ export class Connection {
   }
 
   /** Send this tick's input for the player we control. */
-  sendInput(up: boolean, down: boolean): void {
-    const message: ClientMessage = { type: "input", up, down };
+  sendInput(up: boolean, down: boolean, action: boolean): void {
+    const message: ClientMessage = { type: "input", up, down, action };
     this.#socket?.send(JSON.stringify(message));
   }
 

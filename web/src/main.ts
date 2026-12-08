@@ -171,7 +171,7 @@ function startServer(kind: "online" | "cpu"): void {
   const conn = new Connection();
   const keyboard = new KeyboardInput();
   detachOnlineInput = keyboard.attach((intent) => {
-    conn.sendInput(intent.up, intent.down);
+    conn.sendInput(intent.up, intent.down, intent.action);
     server?.setInput(intent);
   });
   conn.connect({

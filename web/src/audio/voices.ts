@@ -22,6 +22,10 @@ const WALL_BOUNCE: Voice = { wave: "sine", freq: 540, duration: 0.05, gain: 0.3 
 const SCORE: Voice = { wave: "triangle", freq: 330, glide: 660, duration: 0.4, gain: 0.45 };
 // The spring: a quick rising chirp — the court handing something over.
 const COLLECT: Voice = { wave: "sine", freq: 440, glide: 880, duration: 0.12, gain: 0.3 };
+// The icicle leaving: a bright crystalline thwip, high and quick.
+const ICICLE_FIRE: Voice = { wave: "sine", freq: 1100, glide: 1700, duration: 0.1, gain: 0.3 };
+// The freeze landing: a cold descending crack — the paddle icing over.
+const FREEZE_LAND: Voice = { wave: "triangle", freq: 320, glide: 110, duration: 0.28, gain: 0.45 };
 
 /**
  * The voice for one derived event.
@@ -42,5 +46,9 @@ export function voiceFor(event: GameEvent): Voice {
       return SCORE;
     case "collected":
       return COLLECT;
+    case "icicle-fired":
+      return ICICLE_FIRE;
+    case "freeze-landed":
+      return FREEZE_LAND;
   }
 }

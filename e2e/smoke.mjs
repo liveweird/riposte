@@ -154,6 +154,18 @@ async function main() {
     typeof snapshot.state.balls[0].spin === "number",
     "snapshot carries the milestone-12 ball spin",
   );
+  check(
+    Array.isArray(snapshot.state.icicles) &&
+      Array.isArray(snapshot.state.buff_pickups) &&
+      typeof snapshot.state.buff_spawn_ticks === "number" &&
+      Array.isArray(snapshot.state.left_paddle.buffs) &&
+      typeof snapshot.state.left_paddle.frozen_ticks === "number" &&
+      typeof snapshot.state.left_paddle.action_held === "boolean" &&
+      Array.isArray(snapshot.state.right_paddle.buffs) &&
+      typeof snapshot.state.right_paddle.frozen_ticks === "number" &&
+      typeof snapshot.state.right_paddle.action_held === "boolean",
+    "snapshot carries the milestone-13 buff state shape",
+  );
   send(alice, { type: "ping", t: 42 });
   const pong = await nextMessage(alice, (m) => m.type === "pong", "pong");
   check(pong.t === 42, "ping round-trips as pong");
@@ -186,7 +198,7 @@ async function main() {
   check(playing.state.bricks.length === 8, "the brick wall stands at match start");
 
   // Input from player 1 moves the left paddle; player 2 sees it too.
-  send(alice, { type: "input", up: true, down: false });
+  send(alice, { type: "input", up: true, down: false, action: false });
   const paddleMoved = (m) => isSnapshot(m) && m.state.left_paddle.y > 9.5;
   await nextMessage(alice, paddleMoved, "left paddle movement");
   check(true, "player 1's input moves the left paddle");

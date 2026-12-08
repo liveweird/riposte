@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { COURT_WIDTH } from "../constants";
+import { COURT_WIDTH, PADDLE_INSET } from "../constants";
 import { deriveEvents } from "./events";
 import { matchState } from "./fixture";
 
@@ -243,5 +243,49 @@ describe("deriveEvents", () => {
       }),
     );
     expect(events).toEqual([]);
+  });
+
+  // --- Milestone 13: the icicle and the freeze (ADR 0020) ---
+
+  it("reports an icicle fired this tick", () => {
+    // An icicle with no predecessor in flight was fired: it bursts where it
+    // left the paddle's plane.
+    const events = deriveEvents(
+      matchState(),
+      matchState({ icicles: [{ pos: { x: PADDLE_INSET, y: 5 }, vel: { x: 30, y: 0 } }] }),
+    );
+    expect(events).toEqual([{ kind: "icicle-fired", at: { x: PADDLE_INSET, y: 5 } }]);
+  });
+
+  it("stays silent for an icicle still in flight", () => {
+    // The same icicle a tick later — within the reach a ball's travel bounds
+    // — survived: nothing new was fired.
+    const events = deriveEvents(
+      matchState({ tick: 100, icicles: [{ pos: { x: 10, y: 9 }, vel: { x: 30, y: 0 } }] }),
+      matchState({ tick: 101, icicles: [{ pos: { x: 10.5, y: 9 }, vel: { x: 30, y: 0 } }] }),
+    );
+    expect(events).toEqual([]);
+  });
+
+  it("reports a freeze landing where the iced paddle stands", () => {
+    // frozen_ticks leaving rest is the icicle's arrival: the burst goes at the
+    // paddle's plane, at its height.
+    const events = deriveEvents(
+      matchState({ right_paddle: { frozen_ticks: 0 } }),
+      matchState({ right_paddle: { frozen_ticks: 60 } }),
+    );
+    expect(events).toEqual([
+      { kind: "freeze-landed", side: "right", at: { x: COURT_WIDTH - PADDLE_INSET, y: 9 } },
+    ]);
+  });
+
+  it("does not report a freeze landing on the point that aged one", () => {
+    // A point ages a frozen paddle but never ices one, so the score is the
+    // only event — the freeze's arrival is not mistaken for the point.
+    const events = deriveEvents(
+      matchState({ right_paddle: { frozen_ticks: 30 }, score: { left: 0, right: 0 } }),
+      matchState({ right_paddle: { frozen_ticks: 29 }, score: { left: 1, right: 0 } }),
+    );
+    expect(events).toEqual([{ kind: "score", scorer: "left", at: { x: COURT_WIDTH, y: 9 } }]);
   });
 });

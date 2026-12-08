@@ -1,7 +1,10 @@
-/** Up/down intent for a single paddle. */
+/** Up/down/action intent for a single paddle. */
 export interface PaddleIntent {
   up: boolean;
   down: boolean;
+  /** The action button: spend a held usable buff. The sim acts on its press
+   * edge, so this is the held state, not a pulse (ADR 0020). */
+  action: boolean;
 }
 
 /**
@@ -13,22 +16,29 @@ export interface PaddleIntent {
 export class KeyTracker {
   readonly #upKeys: ReadonlySet<string>;
   readonly #downKeys: ReadonlySet<string>;
+  readonly #actionKeys: ReadonlySet<string>;
   #up = false;
   #down = false;
+  #action = false;
 
-  constructor(upKeys: ReadonlySet<string>, downKeys: ReadonlySet<string>) {
+  constructor(
+    upKeys: ReadonlySet<string>,
+    downKeys: ReadonlySet<string>,
+    actionKeys: ReadonlySet<string>,
+  ) {
     this.#upKeys = upKeys;
     this.#downKeys = downKeys;
+    this.#actionKeys = actionKeys;
   }
 
   /** The paddle's current intent. */
   get intent(): PaddleIntent {
-    return { up: this.#up, down: this.#down };
+    return { up: this.#up, down: this.#down, action: this.#action };
   }
 
   /** Whether `code` is one of this paddle's control keys. */
   handles(code: string): boolean {
-    return this.#upKeys.has(code) || this.#downKeys.has(code);
+    return this.#upKeys.has(code) || this.#downKeys.has(code) || this.#actionKeys.has(code);
   }
 
   /** Apply a key state; returns `true` when the intent changed. */
@@ -45,6 +55,13 @@ export class KeyTracker {
         return false;
       }
       this.#down = pressed;
+      return true;
+    }
+    if (this.#actionKeys.has(code)) {
+      if (this.#action === pressed) {
+        return false;
+      }
+      this.#action = pressed;
       return true;
     }
     return false;
