@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import type { GameState } from "../protocol";
+import { CameraHighlight } from "./camera-highlight";
 import { Effects } from "./effects";
 import { deriveEvents, type GameEvent } from "./events";
 import { GameScene } from "./scene";
@@ -26,7 +27,8 @@ function fittedSize(): { width: number; height: number } {
  *
  * The derived events are also handed to `onEvents` (ADR 0010), so audio and
  * any future listener ride the one inference instead of diffing snapshots
- * themselves.
+ * themselves. A decided point also cues the camera: one highlight move plays
+ * over the serve hold that follows, then the camera rests at its base.
  *
  * The surface sizes itself to the screen: {@link resize} takes the largest
  * court-aspect rectangle the viewport allows, so the game uses all the space
@@ -36,6 +38,7 @@ export class Renderer {
   #gl: THREE.WebGLRenderer;
   #scene: GameScene;
   #effects = new Effects();
+  #highlight = new CameraHighlight();
   #previous: GameState | null = null;
   #lastMs: number | null = null;
   #onEvents: ((events: GameEvent[]) => void) | null;
@@ -68,6 +71,11 @@ export class Renderer {
       const events = deriveEvents(this.#previous, state);
       for (const event of events) {
         this.#effects.fire(event);
+        if (event.kind === "score") {
+          // A decided point is the camera's cue: play one highlight move over
+          // the serve hold that follows.
+          this.#highlight.fire(event);
+        }
       }
       this.#onEvents?.(events);
     }
@@ -78,8 +86,9 @@ export class Renderer {
       this.#effects.trackBall(ball.pos.x, ball.pos.y);
     }
     this.#effects.update(dt);
+    this.#highlight.update(dt);
 
-    this.#scene.sync(state, this.#effects);
+    this.#scene.sync(state, this.#effects, this.#highlight);
     this.#gl.render(this.#scene.scene, this.#scene.camera);
   }
 }

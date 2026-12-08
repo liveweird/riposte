@@ -13,6 +13,7 @@ import {
   WALL_BEHIND,
 } from "../constants";
 import type { ActiveEffect, BuffKind, GameState, Paddle, PowerUpKind } from "../protocol";
+import type { CameraHighlight } from "./camera-highlight";
 import { type CloudPoint, type Effects, PARTICLE_MAX, TRAIL_MAX } from "./effects";
 
 // Scene geometry and camera tuning (rendering-only choices; the sim treats the
@@ -233,6 +234,7 @@ export class GameScene {
   #brickGeometry: THREE.BoxGeometry;
   #icicleGeometry: THREE.ConeGeometry;
   #cameraBase: THREE.Vector3;
+  #cameraBaseQuat: THREE.Quaternion;
 
   constructor(aspect: number) {
     this.scene = new THREE.Scene();
@@ -298,10 +300,14 @@ export class GameScene {
     this.#cameraBase = new THREE.Vector3(0, -CAMERA_TILT, CAMERA_HEIGHT);
     this.camera.position.copy(this.#cameraBase);
     this.camera.lookAt(0, 0, 0);
+    // The resting orientation, captured once: the shake slides the position and
+    // keeps it, so the view slides rather than swivels while it plays.
+    this.#cameraBaseQuat = this.camera.quaternion.clone();
   }
 
-  /** Place the moving objects from a snapshot and the juice from the effects. */
-  sync(state: GameState, effects: Effects): void {
+  /** Place the moving objects from a snapshot and the juice from the effects,
+   * and dress the camera with any point-highlight move that is playing. */
+  sync(state: GameState, effects: Effects, highlight: CameraHighlight | null = null): void {
     const offsetX = COURT_WIDTH / 2;
     const offsetY = COURT_HEIGHT / 2;
     // The paddle's live height scales the mesh: the renderer draws exactly
@@ -333,17 +339,32 @@ export class GameScene {
     this.#fillCloud(this.trail, TRAIL_Z, effects.trail);
     this.#fillCloud(this.particles, PARTICLE_Z, effects.particles);
 
-    // Screen shake translates the camera around its base; the orientation set
-    // in the constructor stays put, so the view slides rather than swivels.
+    // The camera: its resting base, plus any point-highlight move that is
+    // playing, plus the screen shake. The highlight swivels the view (its
+    // look-at) and zooms (its FOV); the shake only slides the position, so the
+    // view slides rather than swivels while it plays. Both retire to the base,
+    // so the 1:1 ball tracking the rally needs is never given up.
+    const pose = highlight?.pose() ?? null;
     const shake = effects.shake;
-    if (shake > 0) {
-      this.camera.position.set(
-        this.#cameraBase.x + (Math.random() * 2 - 1) * shake * SHAKE_AMPLITUDE,
-        this.#cameraBase.y + (Math.random() * 2 - 1) * shake * SHAKE_AMPLITUDE,
-        this.#cameraBase.z,
-      );
+    const shakeX = shake > 0 ? (Math.random() * 2 - 1) * shake * SHAKE_AMPLITUDE : 0;
+    const shakeY = shake > 0 ? (Math.random() * 2 - 1) * shake * SHAKE_AMPLITUDE : 0;
+    this.camera.position.set(
+      this.#cameraBase.x + (pose?.dx ?? 0) + shakeX,
+      this.#cameraBase.y + (pose?.dy ?? 0) + shakeY,
+      this.#cameraBase.z + (pose?.dz ?? 0),
+    );
+    if (pose !== null) {
+      this.camera.fov = CAMERA_FOV + pose.dFov;
+      this.camera.updateProjectionMatrix();
+      this.camera.lookAt(pose.lx, pose.ly, pose.lz);
     } else {
-      this.camera.position.copy(this.#cameraBase);
+      // Rest the FOV and the orientation back where the constructor left them,
+      // in case a highlight moved them.
+      if (this.camera.fov !== CAMERA_FOV) {
+        this.camera.fov = CAMERA_FOV;
+        this.camera.updateProjectionMatrix();
+      }
+      this.camera.quaternion.copy(this.#cameraBaseQuat);
     }
   }
 

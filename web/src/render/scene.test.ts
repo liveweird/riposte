@@ -9,6 +9,7 @@ import {
   PADDLE_HEIGHT,
   PADDLE_INSET,
 } from "../constants";
+import { CameraHighlight } from "./camera-highlight";
 import { Effects } from "./effects";
 import type { GameEvent } from "./events";
 import { matchState } from "./fixture";
@@ -407,6 +408,63 @@ describe("GameScene", () => {
     expect(Math.abs(scene.camera.position.x)).toBeLessThanOrEqual(0.9);
     expect(Math.abs(scene.camera.position.y - -6)).toBeLessThanOrEqual(0.9);
     expect(scene.camera.position.z).toBe(26);
+  });
+
+  it("moves the camera off its base while a highlight plays", () => {
+    const scene = new GameScene(ASPECT);
+    const highlight = new CameraHighlight();
+    highlight.fire(point);
+    // Age it partway in, where every choreography — whatever the random pick —
+    // is off rest.
+    highlight.update(0.35);
+    scene.sync(matchState(), new Effects(), highlight);
+    // Some part of the camera has left its resting pose.
+    const moved =
+      scene.camera.position.x !== 0 ||
+      scene.camera.position.y !== -6 ||
+      scene.camera.position.z !== 26 ||
+      scene.camera.fov !== 50;
+    expect(moved).toBe(true);
+  });
+
+  it("returns the camera to its base once the highlight has played out", () => {
+    const scene = new GameScene(ASPECT);
+    // The resting orientation, as the constructor left it.
+    const restQuat = scene.camera.quaternion.clone();
+
+    const highlight = new CameraHighlight();
+    highlight.fire(point);
+    // Play one frame mid-move, so the camera leaves its base...
+    highlight.update(0.35);
+    scene.sync(matchState(), new Effects(), highlight);
+    // ...then play it out: the next frame rests the camera at its base.
+    highlight.update(10);
+    scene.sync(matchState(), new Effects(), highlight);
+
+    expect(scene.camera.position.x).toBe(0);
+    expect(scene.camera.position.y).toBe(-6);
+    expect(scene.camera.position.z).toBe(26);
+    expect(scene.camera.fov).toBe(50);
+    // The orientation is back where the constructor left it, too.
+    expect(scene.camera.quaternion.x).toBeCloseTo(restQuat.x);
+    expect(scene.camera.quaternion.y).toBeCloseTo(restQuat.y);
+    expect(scene.camera.quaternion.z).toBeCloseTo(restQuat.z);
+    expect(scene.camera.quaternion.w).toBeCloseTo(restQuat.w);
+  });
+
+  it("composes a highlight with a shake in one frame", () => {
+    const scene = new GameScene(ASPECT);
+    const effects = new Effects();
+    effects.fire(point); // shake = 1, amplitude 0.9
+    const highlight = new CameraHighlight();
+    highlight.fire(point);
+    highlight.update(0.35); // mid-move
+    scene.sync(matchState(), effects, highlight);
+    // The shake never touches z, so a z offset proves the highlight is in play
+    // alongside it; the camera stays finite and off its base.
+    expect(Math.abs(scene.camera.position.z - 26)).toBeGreaterThan(0.9);
+    expect(Number.isFinite(scene.camera.position.x)).toBe(true);
+    expect(Number.isFinite(scene.camera.position.y)).toBe(true);
   });
 
   it("fills the trail and particle clouds from the effects", () => {
