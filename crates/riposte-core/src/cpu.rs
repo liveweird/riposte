@@ -200,11 +200,14 @@ impl Cpu {
         input
     }
 
-    /// Whether the CPU should spend a freeze this tick: it holds one and a ball
-    /// is closing on the human's plane. Every tier spends what it holds — the
-    /// sense gates the chase, not the spend (ADR 0022).
+    /// Whether the CPU should spend a freeze this tick: the buff it would spend
+    /// — the oldest in the bank, since the spend is first-in first-out (ADR
+    /// 0023) — is a freeze, and a ball is closing on the human's plane. Every
+    /// tier spends what it holds; the sense gates the chase, not the spend (ADR
+    /// 0022). The CPU wields only the ice for now: it presses only when ice sits
+    /// at the front of the bank, never spending a buff it has not learned.
     fn spends_ice(&self, state: &GameState) -> bool {
-        state.right_paddle.buffs.contains(&BuffKind::Freeze)
+        state.right_paddle.buffs.first() == Some(&BuffKind::Freeze)
             && state.balls.iter().any(|ball| ball.vel.x < 0.0)
     }
 
@@ -771,6 +774,25 @@ mod tests {
             }
         }
         assert_eq!(presses, 1, "the cooldown paces the spend to one press");
+    }
+
+    #[test]
+    fn the_cpu_spends_only_when_ice_sits_at_the_front() {
+        // The spend is first-in first-out, so the CPU presses only when the buff
+        // it would spend — the oldest — is the ice it wants (ADR 0023). A rapid
+        // banked ahead of the freeze keeps the CPU's hand off the button; ice at
+        // the front is what gets spent.
+        let mut state = playing();
+        state.right_paddle.buffs = vec![BuffKind::Rapid, BuffKind::Freeze];
+        state.balls[0].vel = Vec2 { x: -16.0, y: 0.0 };
+        let mut cpu = Cpu::new(Difficulty::Hard, 42);
+        assert!(
+            !cpu.input(&state).action,
+            "a rapid banked ahead of the freeze stays unspent"
+        );
+        // With the ice at the front, the CPU spends it.
+        state.right_paddle.buffs = vec![BuffKind::Freeze];
+        assert!(cpu.input(&state).action, "ice at the front is spent");
     }
 
     #[test]

@@ -11,6 +11,7 @@ function paddle(overrides: Partial<Paddle> = {}): Paddle {
     buffs: [],
     frozen_ticks: 0,
     action_held: false,
+    shield_ticks: 0,
     ...overrides,
   };
 }
@@ -46,8 +47,10 @@ export function matchState(overrides: MatchStateOverrides = {}): GameState {
     spawn_ticks: 400,
     spawn_rng: 1,
     icicles: [],
+    fireballs: [],
     buff_pickups: [],
     buff_spawn_ticks: 400,
+    nitro_ticks: 0,
     config: toConfig(DEFAULT_SETTINGS),
     ...rest,
   };

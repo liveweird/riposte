@@ -61,8 +61,10 @@ fn state_json_matches_the_server_snapshot_shape() {
             "buff_pickups",
             "buff_spawn_ticks",
             "config",
+            "fireballs",
             "icicles",
             "left_paddle",
+            "nitro_ticks",
             "power_ups",
             "right_paddle",
             "score",
@@ -86,11 +88,14 @@ fn state_json_matches_the_server_snapshot_shape() {
     assert!(value["left_paddle"]["buffs"].is_array());
     assert!(value["left_paddle"]["frozen_ticks"].is_number());
     assert!(value["left_paddle"]["action_held"].is_boolean());
+    assert!(value["left_paddle"]["shield_ticks"].is_number());
     assert!(value["right_paddle"]["y"].is_number());
     assert!(value["power_ups"].is_array());
-    // The buff court rides with the state (ADR 0020).
+    // The buff court rides with the state (ADR 0020, ADR 0023).
     assert!(value["icicles"].is_array());
+    assert!(value["fireballs"].is_array());
     assert!(value["buff_pickups"].is_array());
+    assert!(value["nitro_ticks"].is_number());
     // The rules ride with the state (ADR 0014).
     assert!(value["config"]["winning_score"].is_number());
     assert!(value["config"]["ball_speed"].is_number());

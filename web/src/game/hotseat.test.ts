@@ -41,6 +41,7 @@ const { calls, FakeGame, setFinished } = vi.hoisted(() => {
           buffs: [],
           frozen_ticks: 0,
           action_held: false,
+          shield_ticks: 0,
         },
         right_paddle: {
           y: 9,
@@ -49,6 +50,7 @@ const { calls, FakeGame, setFinished } = vi.hoisted(() => {
           buffs: [],
           frozen_ticks: 0,
           action_held: false,
+          shield_ticks: 0,
         },
         score: { left: 0, right: 0 },
         serve_ticks: 0,
@@ -57,8 +59,10 @@ const { calls, FakeGame, setFinished } = vi.hoisted(() => {
         spawn_ticks: 400,
         spawn_rng: 1,
         icicles: [],
+        fireballs: [],
         buff_pickups: [],
         buff_spawn_ticks: 400,
+        nitro_ticks: 0,
         config: {},
       });
     }

@@ -272,6 +272,32 @@ describe("GameScene", () => {
     expect(scene.icicles[1].visible).toBe(false);
   });
 
+  it("places one sphere of fire per fireball in flight, hiding the surplus", () => {
+    const scene = new GameScene(ASPECT);
+    scene.sync(
+      matchState({
+        fireballs: [
+          { pos: { x: 10, y: 6 }, vel: { x: 30, y: 0 } },
+          { pos: { x: 20, y: 12 }, vel: { x: -30, y: 0 } },
+        ],
+      }),
+      new Effects(),
+    );
+    expect(scene.fireballs).toHaveLength(2);
+    expect(scene.fireballs[0].position.x).toBeCloseTo(10 - COURT_WIDTH / 2);
+    expect(scene.fireballs[0].position.y).toBeCloseTo(6 - 9);
+    const material = scene.fireballs[0].material as THREE.MeshStandardMaterial;
+    expect(material.emissiveIntensity).toBeGreaterThan(0);
+    // A later snapshot with fewer fireballs hides the surplus, never drops it.
+    scene.sync(
+      matchState({ fireballs: [{ pos: { x: 10, y: 6 }, vel: { x: 30, y: 0 } }] }),
+      new Effects(),
+    );
+    expect(scene.fireballs).toHaveLength(2);
+    expect(scene.fireballs[0].visible).toBe(true);
+    expect(scene.fireballs[1].visible).toBe(false);
+  });
+
   it("places one frost gem per buff pickup, hiding the surplus", () => {
     const scene = new GameScene(ASPECT);
     scene.sync(

@@ -5,8 +5,8 @@
 
 use crate::input::Input;
 use crate::state::{
-    ActiveEffect, Ball, Brick, BuffKind, BuffPickup, GameState, Icicle, MatchConfig, MatchStatus,
-    Paddle, PowerUp, PowerUpKind, Score, Vec2,
+    ActiveEffect, Ball, Brick, BuffKind, BuffPickup, Fireball, GameState, Icicle, MatchConfig,
+    MatchStatus, Paddle, PowerUp, PowerUpKind, Score, Vec2,
 };
 
 /// Simulation ticks per second.
@@ -142,6 +142,22 @@ const BUFF_SPAWN_MIN_TICKS: u32 = 600;
 const BUFF_SPAWN_MAX_TICKS: u32 = 900;
 /// The most buff pickups on the court at once (ADR 0020).
 const MAX_BUFF_PICKUPS: u32 = 1;
+/// How long a spent rapid speeds the spender's paddle up, in ticks (ADR 0023):
+/// shorter than the standard power-up effect, a brief burst rather than a
+/// lasting change.
+const RAPID_TICKS: u32 = 180;
+/// How long a spent shield stays raised, in ticks (ADR 0023): a window of
+/// protection against the power-ups drifting toward the spender's plane.
+const SHIELD_TICKS: u32 = 300;
+/// How long a spent nitro accelerates every ball, in ticks (ADR 0023): a very
+/// short burst — the balls fly faster for barely a moment.
+const NITRO_TICKS: u32 = 30;
+/// The factor a nitro multiplies the balls' motion by while it is live (ADR
+/// 0023), clamped to the speed ceiling so the burst stays playable.
+const NITRO_FACTOR: f64 = 2.0;
+/// A fireball flies at this speed, in court units per second (ADR 0023): the
+/// same quick crossing as an icicle, so the projectile reads the same way.
+const FIREBALL_SPEED: f64 = 30.0;
 /// A brick's width and height, in court units (ADR 0018). The renderer draws
 /// each brick from the dimensions the snapshot carries, so these only shape
 /// the wall the simulation lays.
@@ -292,8 +308,10 @@ impl GameState {
             spawn_ticks,
             spawn_rng,
             icicles: Vec::new(),
+            fireballs: Vec::new(),
             buff_pickups: Vec::new(),
             buff_spawn_ticks,
+            nitro_ticks: 0,
             config,
         }
     }
@@ -338,6 +356,7 @@ fn centred_paddle() -> Paddle {
         buffs: Vec::new(),
         frozen_ticks: 0,
         action_held: false,
+        shield_ticks: 0,
     }
 }
 
@@ -397,6 +416,13 @@ pub fn tick(state: &mut GameState, left: Input, right: Input) {
     step_power_ups(state);
     step_buff_pickups(state);
     step_icicles(state, dt);
+    step_fireballs(state, dt);
+    // A fireball that lands can decide the match on the spot. Once it has, this
+    // tick has nothing left to simulate — and a ball still crossing the line
+    // must not be scored a second time (ADR 0023).
+    if state.status != MatchStatus::Playing {
+        return;
+    }
     if state.serve_ticks > 0 {
         state.serve_ticks -= 1;
         if state.serve_ticks == 0 {
@@ -419,6 +445,10 @@ pub fn tick(state: &mut GameState, left: Input, right: Input) {
     waste_docked_power_ups(state);
     waste_docked_buff_pickups(state);
     step_toxic(state);
+    // The nitro is aged once per tick, whether or not the balls moved: while the
+    // rally is live it hastens this tick's motion, and a nitro spent while a
+    // serve is held simply counts down (ADR 0023).
+    state.nitro_ticks = state.nitro_ticks.saturating_sub(1);
 }
 
 /// Set the ball in motion toward the side recorded in the state.
@@ -469,11 +499,26 @@ fn move_every_ball(state: &mut GameState, dt: f64, left_dy: f64, right_dy: f64) 
         left_paddle,
         right_paddle,
         config,
+        nitro_ticks,
         ..
     } = state;
+    let nitro = *nitro_ticks > 0;
     for ball in balls.iter_mut() {
-        ball.pos.x += ball.vel.x * dt;
-        ball.pos.y += ball.vel.y * dt;
+        if nitro {
+            // The nitro hastens the ball's motion, clamped to the ceiling so the
+            // burst stays playable (ADR 0023). The ball's own velocity is
+            // untouched — the boost rides on the motion, so a bounce during the
+            // burst reflects the true velocity and the nitro simply scales it.
+            let vx = ball.vel.x * NITRO_FACTOR;
+            let vy = ball.vel.y * NITRO_FACTOR;
+            let speed = vx.hypot(vy);
+            let scale = (config.max_ball_speed / speed).min(1.0);
+            ball.pos.x += vx * scale * dt;
+            ball.pos.y += vy * scale * dt;
+        } else {
+            ball.pos.x += ball.vel.x * dt;
+            ball.pos.y += ball.vel.y * dt;
+        }
         bounce_walls(ball);
         bounce_paddles(left_paddle, right_paddle, ball, config, left_dy, right_dy);
         bounce_power_up_walls(left_paddle, right_paddle, ball);
@@ -865,11 +910,12 @@ fn award(state: &mut GameState, right_scored: bool) {
         state.score.left += 1;
     }
     // The court clears on a point: every live power-up is removed, and so is
-    // every icicle in flight and every buff pickup waiting to be caught. The
-    // paddles' banked buffs and running effects are player state, not court,
-    // and survive the point (ADR 0020).
+    // every icicle in flight, every fireball, and every buff pickup waiting to
+    // be caught. The paddles' banked buffs and running effects are player
+    // state, not court, and survive the point (ADR 0020).
     state.power_ups.clear();
     state.icicles.clear();
+    state.fireballs.clear();
     state.buff_pickups.clear();
     let won = state.score.left >= state.config.winning_score
         || state.score.right >= state.config.winning_score;
@@ -944,42 +990,84 @@ fn waste_docked_power_ups(state: &mut GameState) {
 /// spends one buff per press rather than emptying the inventory tick by tick.
 /// A press with an empty inventory does nothing.
 fn use_buffs(state: &mut GameState, left: Input, right: Input) {
-    spend_buff(&mut state.left_paddle, &mut state.icicles, left, Side::Left);
-    spend_buff(
-        &mut state.right_paddle,
-        &mut state.icicles,
-        right,
-        Side::Right,
-    );
+    spend_buff(state, Side::Left, left);
+    spend_buff(state, Side::Right, right);
 }
 
-/// One paddle's share of [`use_buffs`]: on the press edge, spend the first
-/// freeze buff in the inventory and fire an icicle from the paddle's plane
-/// toward the far one. The icicle's velocity points at the target, which is
-/// what [`step_icicles`] reads to know whom to freeze on arrival.
-fn spend_buff(paddle: &mut Paddle, icicles: &mut Vec<Icicle>, input: Input, side: Side) {
-    let pressed = input.action && !paddle.action_held;
-    paddle.action_held = input.action;
+/// One paddle's share of [`use_buffs`]: on the press edge, spend the oldest
+/// buff in the inventory — whatever its kind — and play its effect (ADR 0023).
+/// The bank is first-in, first-out: what you caught first is what you spend
+/// first. The freeze hurls an icicle, the rapid quickens the spender's own
+/// paddle, the shield rises, the nitro hastens every ball, and the fireball
+/// hurls a fireball that will win the point.
+fn spend_buff(state: &mut GameState, side: Side, input: Input) {
+    let pressed = {
+        let paddle = paddle_mut(state, side);
+        let pressed = input.action && !paddle.action_held;
+        paddle.action_held = input.action;
+        pressed
+    };
     if !pressed {
         return;
     }
-    if let Some(index) = paddle
-        .buffs
-        .iter()
-        .position(|buff| *buff == BuffKind::Freeze)
-    {
-        paddle.buffs.remove(index);
-        let (x, dir) = match side {
-            Side::Left => (PADDLE_INSET, 1.0),
-            Side::Right => (COURT_WIDTH - PADDLE_INSET, -1.0),
-        };
-        icicles.push(Icicle {
-            pos: Vec2 { x, y: paddle.y },
-            vel: Vec2 {
-                x: dir * ICICLE_SPEED,
-                y: 0.0,
-            },
-        });
+    let Some(kind) = paddle_mut(state, side).buffs.first().copied() else {
+        return;
+    };
+    paddle_mut(state, side).buffs.remove(0);
+    match kind {
+        BuffKind::Freeze => {
+            let (x, dir) = launch_plane(side);
+            let y = paddle_mut(state, side).y;
+            state.icicles.push(Icicle {
+                pos: Vec2 { x, y },
+                vel: Vec2 {
+                    x: dir * ICICLE_SPEED,
+                    y: 0.0,
+                },
+            });
+        }
+        BuffKind::Rapid => {
+            apply_effect_ticks(
+                paddle_mut(state, side),
+                PowerUpKind::PaddleFaster,
+                RAPID_TICKS,
+            );
+        }
+        BuffKind::Shield => {
+            paddle_mut(state, side).shield_ticks = SHIELD_TICKS;
+        }
+        BuffKind::Nitro => {
+            state.nitro_ticks = NITRO_TICKS;
+        }
+        BuffKind::Fireball => {
+            let (x, dir) = launch_plane(side);
+            let y = paddle_mut(state, side).y;
+            state.fireballs.push(Fireball {
+                pos: Vec2 { x, y },
+                vel: Vec2 {
+                    x: dir * FIREBALL_SPEED,
+                    y: 0.0,
+                },
+            });
+        }
+    }
+}
+
+/// The paddle on one side of the court, so the spend and collection paths can
+/// share one way of reaching it.
+fn paddle_mut(state: &mut GameState, side: Side) -> &mut Paddle {
+    match side {
+        Side::Left => &mut state.left_paddle,
+        Side::Right => &mut state.right_paddle,
+    }
+}
+
+/// The x of the plane a paddle on `side` launches from, and the direction its
+/// projectile flies: the left plane launches right, the right plane left.
+fn launch_plane(side: Side) -> (f64, f64) {
+    match side {
+        Side::Left => (PADDLE_INSET, 1.0),
+        Side::Right => (COURT_WIDTH - PADDLE_INSET, -1.0),
     }
 }
 
@@ -1007,10 +1095,11 @@ fn step_buff_pickups(state: &mut GameState) {
     }
 }
 
-/// Place a new buff pickup on the court: a middle-band position at least
-/// [`MIN_SPAWN_DISTANCE`] from the power-ups and buff pickups already on court
-/// and clear of the brick wall.
+/// Place a new buff pickup on the court: a kind drawn uniformly from the shelf,
+/// at a middle-band position at least [`MIN_SPAWN_DISTANCE`] from the power-ups
+/// and buff pickups already on court and clear of the brick wall (ADR 0023).
 fn spawn_buff_pickup(state: &mut GameState) {
+    let kind = spawn_buff_kind(&mut state.spawn_rng);
     let avoid: Vec<Vec2> = state
         .power_ups
         .iter()
@@ -1019,10 +1108,24 @@ fn spawn_buff_pickup(state: &mut GameState) {
         .collect();
     let pos = spawn_position(&avoid, &state.bricks, &mut state.spawn_rng);
     state.buff_pickups.push(BuffPickup {
-        kind: BuffKind::Freeze,
+        kind,
         pos,
         ticks: state.config.power_up_lifetime_ticks,
     });
+}
+
+/// Pick a buff kind uniformly from the shelf (ADR 0023). The shelf is small, so
+/// a uniform draw keeps every buff reachable; what paces them is the court's
+/// rarity — at most one pickup, on a slow spawn cadence — not the draw.
+fn spawn_buff_kind(seed: &mut u64) -> BuffKind {
+    const KINDS: [BuffKind; 5] = [
+        BuffKind::Freeze,
+        BuffKind::Rapid,
+        BuffKind::Shield,
+        BuffKind::Nitro,
+        BuffKind::Fireball,
+    ];
+    KINDS[rng_range(seed, 0, 4) as usize]
 }
 
 /// Bank the buff pickups a paddle caught this tick: catching one stocks the
@@ -1087,6 +1190,37 @@ fn step_icicles(state: &mut GameState, dt: f64) {
             target.frozen_ticks = FREEZE_TICKS;
             state.icicles.remove(i);
             continue;
+        }
+        i += 1;
+    }
+}
+
+/// Step the fireballs in flight: move each straight toward the far paddle, and
+/// on arrival win the point for its spender — the far paddle's owner loses it
+/// (ADR 0023). Like the icicle it ignores walls, bricks, and the ball, flying
+/// its straight line to the target plane; the point is the whole payoff.
+fn step_fireballs(state: &mut GameState, dt: f64) {
+    let mut i = 0;
+    while i < state.fireballs.len() {
+        let (arrived, right_scored) = {
+            let fireball = &mut state.fireballs[i];
+            fireball.pos.x += fireball.vel.x * dt;
+            fireball.pos.y += fireball.vel.y * dt;
+            let arrived = if fireball.vel.x > 0.0 {
+                fireball.pos.x >= COURT_WIDTH - PADDLE_INSET
+            } else {
+                fireball.pos.x <= PADDLE_INSET
+            };
+            // A fireball flying left was spent by the right paddle and is bound
+            // for the left one: the left side loses, the right side scores. One
+            // flying right is the mirror.
+            (arrived, fireball.vel.x < 0.0)
+        };
+        if arrived {
+            // The point is awarded and the court clears beneath the landing, so
+            // stepping stops here: whatever else was in flight is gone.
+            award(state, right_scored);
+            return;
         }
         i += 1;
     }
@@ -1216,7 +1350,9 @@ fn spawn_served_ball(state: &mut GameState, toxic_ticks: u32) {
     });
 }
 
-/// Spring the paddle power-ups a paddle touched this tick.
+/// Spring the paddle power-ups a paddle touched this tick. A paddle whose shield
+/// is raised turns the power-up aside instead: it bounces off the shield and is
+/// gone, and no effect lands (ADR 0023).
 fn collect_paddle_power_ups(state: &mut GameState) {
     let mut i = 0;
     while i < state.power_ups.len() {
@@ -1225,9 +1361,19 @@ fn collect_paddle_power_ups(state: &mut GameState) {
             && let Some(side) = touched_by_paddle(state, power_up.pos.x, power_up.pos.y)
         {
             state.power_ups.remove(i);
-            match side {
-                Side::Left => apply_effect(&mut state.left_paddle, power_up.kind, &state.config),
-                Side::Right => apply_effect(&mut state.right_paddle, power_up.kind, &state.config),
+            let shielded = match side {
+                Side::Left => state.left_paddle.shield_ticks > 0,
+                Side::Right => state.right_paddle.shield_ticks > 0,
+            };
+            if !shielded {
+                match side {
+                    Side::Left => {
+                        apply_effect(&mut state.left_paddle, power_up.kind, &state.config)
+                    }
+                    Side::Right => {
+                        apply_effect(&mut state.right_paddle, power_up.kind, &state.config)
+                    }
+                }
             }
             continue;
         }
@@ -1269,14 +1415,17 @@ enum Side {
 
 /// Refresh an existing effect of this kind, or add a new one, and make the
 /// paddle's live height reflect it at once — the paddle is never a tick stale
-/// about its own size.
+/// about its own size. The duration is the config's standard effect window.
 fn apply_effect(paddle: &mut Paddle, kind: PowerUpKind, config: &MatchConfig) {
+    apply_effect_ticks(paddle, kind, config.effect_ticks);
+}
+
+/// [`apply_effect`] with an explicit duration: the rapid buff's burst is
+/// shorter than the standard window (ADR 0023), so the spend names its own.
+fn apply_effect_ticks(paddle: &mut Paddle, kind: PowerUpKind, ticks: u32) {
     match paddle.effects.iter_mut().find(|effect| effect.kind == kind) {
-        Some(effect) => effect.ticks = config.effect_ticks,
-        None => paddle.effects.push(ActiveEffect {
-            kind,
-            ticks: config.effect_ticks,
-        }),
+        Some(effect) => effect.ticks = ticks,
+        None => paddle.effects.push(ActiveEffect { kind, ticks }),
     }
     paddle.height = live_height(paddle);
 }
@@ -1289,7 +1438,8 @@ fn curse(paddle: &mut Paddle, config: &MatchConfig) {
 
 /// Age the paddle's effects, drop the expired ones, and refresh the live
 /// height from whatever is still running. A freeze ages here too, so the
-/// paddle is held still for exactly its duration (ADR 0020).
+/// paddle is held still for exactly its duration (ADR 0020), and so does the
+/// shield (ADR 0023).
 fn step_effects(paddle: &mut Paddle) {
     for effect in &mut paddle.effects {
         effect.ticks = effect.ticks.saturating_sub(1);
@@ -1297,6 +1447,7 @@ fn step_effects(paddle: &mut Paddle) {
     paddle.effects.retain(|effect| effect.ticks > 0);
     paddle.height = live_height(paddle);
     paddle.frozen_ticks = paddle.frozen_ticks.saturating_sub(1);
+    paddle.shield_ticks = paddle.shield_ticks.saturating_sub(1);
 }
 
 /// The paddle's live height: the base height times the running size effects'
@@ -2905,9 +3056,9 @@ mod tests {
 
     #[test]
     fn a_point_clears_the_court_but_keeps_the_players_assets() {
-        // On a point the court clears — every icicle in flight and every buff
-        // pickup waiting — while the paddles' banked buffs and running freeze
-        // are player state and survive (ADR 0020).
+        // On a point the court clears — every icicle and fireball in flight,
+        // every buff pickup waiting — while the paddles' banked buffs and
+        // running freeze are player state and survive (ADR 0020, ADR 0023).
         let mut state = playing();
         state.left_paddle.buffs = vec![BuffKind::Freeze];
         state.left_paddle.frozen_ticks = 30;
@@ -2923,6 +3074,15 @@ mod tests {
             pos: Vec2 { x: 16.0, y: 5.0 },
             ticks: 100,
         });
+        // A fireball in flight — mid-court, flying toward the far plane — is
+        // cleared with the rest of the court when the point is decided.
+        state.fireballs.push(Fireball {
+            pos: Vec2 { x: 16.0, y: 7.0 },
+            vel: Vec2 {
+                x: FIREBALL_SPEED,
+                y: 0.0,
+            },
+        });
         // A ball leaving the left edge scores the point for the right. Its y
         // sits well clear of the centred paddle, so it exits rather than
         // bouncing back into play.
@@ -2936,6 +3096,10 @@ mod tests {
         assert!(
             state.buff_pickups.is_empty(),
             "the point cleared the buff pickups"
+        );
+        assert!(
+            state.fireballs.is_empty(),
+            "the point cleared the fireballs"
         );
         assert_eq!(
             state.left_paddle.buffs,
@@ -2951,16 +3115,18 @@ mod tests {
 
     #[test]
     fn a_snapshot_without_buffs_parses_as_an_ordinary_match() {
-        // The wire keeps pre-buff snapshots parseable: a state serialised
-        // before the buff fields existed reads back with empty inventories,
-        // no freeze, and no icicles — the client's reconcile keeps re-anchoring
-        // instead of silently dropping it.
+        // The wire keeps old snapshots parseable: a state serialised before the
+        // court's grown fields existed reads back with their defaults — empty
+        // inventories, no icicles or fireballs, no nitro, shields down — the
+        // client's reconcile keeps re-anchoring instead of silently dropping it.
         let state = GameState::new();
         let mut value = serde_json::to_value(&state).expect("serialize");
         let root = value.as_object_mut().expect("an object");
         root.remove("icicles");
+        root.remove("fireballs");
         root.remove("buff_pickups");
         root.remove("buff_spawn_ticks");
+        root.remove("nitro_ticks");
         for paddle in ["left_paddle", "right_paddle"] {
             let paddle = root
                 .get_mut(paddle)
@@ -2969,17 +3135,21 @@ mod tests {
             paddle.remove("buffs");
             paddle.remove("frozen_ticks");
             paddle.remove("action_held");
+            paddle.remove("shield_ticks");
         }
         let back: GameState = serde_json::from_value(value).expect("deserialize");
         assert!(back.icicles.is_empty(), "no icicles by default");
+        assert!(back.fireballs.is_empty(), "no fireballs by default");
         assert!(back.buff_pickups.is_empty(), "no buff pickups by default");
         assert_eq!(
             back.buff_spawn_ticks, 0,
             "the spawn cadence defaults to zero"
         );
+        assert_eq!(back.nitro_ticks, 0, "the nitro is idle by default");
         assert!(back.left_paddle.buffs.is_empty(), "an empty inventory");
         assert!(back.right_paddle.buffs.is_empty(), "an empty inventory");
         assert_eq!(back.left_paddle.frozen_ticks, 0, "not frozen");
+        assert_eq!(back.left_paddle.shield_ticks, 0, "the shield is down");
         assert!(!back.left_paddle.action_held, "the action button is up");
     }
 
@@ -3064,7 +3234,6 @@ mod tests {
         tick(&mut state, Input::neutral(), Input::neutral());
         assert_eq!(state.buff_pickups.len(), 1, "the cadence spawns one");
         let pickup = state.buff_pickups[0];
-        assert_eq!(pickup.kind, BuffKind::Freeze, "freeze is the usable buff");
         assert!(
             (SPAWN_X_MIN..=SPAWN_X_MAX).contains(&pickup.pos.x),
             "the spawn sits in the middle band"
@@ -3074,5 +3243,380 @@ mod tests {
             "the spawn sits in the middle band"
         );
         assert_eq!(pickup.ticks, POWERUP_LIFETIME_TICKS, "it starts full-lived");
+    }
+
+    #[test]
+    fn the_buff_draw_reaches_every_kind() {
+        // The spawn draw is uniform over the shelf: run it enough times that
+        // every buff comes up, so a biased or unreachable kind would fail
+        // (ADR 0023).
+        let mut seed = 1u64;
+        let mut seen = [false; 5];
+        for _ in 0..500 {
+            let index = match spawn_buff_kind(&mut seed) {
+                BuffKind::Freeze => 0,
+                BuffKind::Rapid => 1,
+                BuffKind::Shield => 2,
+                BuffKind::Nitro => 3,
+                BuffKind::Fireball => 4,
+            };
+            seen[index] = true;
+        }
+        assert!(
+            seen.iter().all(|&drawn| drawn),
+            "the draw reaches all five buffs"
+        );
+    }
+
+    #[test]
+    fn a_spent_rapid_quickens_the_spender() {
+        // The rapid buff, spent, grants the spender a short speed boost — its
+        // own duration, shorter than the standard power-up window (ADR 0023).
+        let mut state = playing();
+        state.left_paddle.buffs = vec![BuffKind::Rapid];
+        let press = Input {
+            up: false,
+            down: false,
+            action: true,
+        };
+        tick(&mut state, press, Input::neutral());
+        assert!(
+            state.left_paddle.buffs.is_empty(),
+            "the press spent the rapid"
+        );
+        let effect = state
+            .left_paddle
+            .effects
+            .iter()
+            .find(|effect| effect.kind == PowerUpKind::PaddleFaster);
+        assert!(effect.is_some(), "the rapid granted a speed effect");
+        assert_eq!(
+            effect.unwrap().ticks,
+            RAPID_TICKS,
+            "the burst is the rapid's own duration"
+        );
+    }
+
+    #[test]
+    fn a_spent_shield_rises_for_its_duration() {
+        // The shield buff, spent, raises the spender's shield for its window
+        // (ADR 0023).
+        let mut state = playing();
+        state.left_paddle.buffs = vec![BuffKind::Shield];
+        let press = Input {
+            up: false,
+            down: false,
+            action: true,
+        };
+        tick(&mut state, press, Input::neutral());
+        assert!(
+            state.left_paddle.buffs.is_empty(),
+            "the press spent the shield"
+        );
+        assert_eq!(
+            state.left_paddle.shield_ticks, SHIELD_TICKS,
+            "the shield is raised"
+        );
+    }
+
+    #[test]
+    fn a_shield_turns_the_power_ups_aside() {
+        // A power-up docked at a shielded paddle's plane is turned aside: it is
+        // removed and no effect lands (ADR 0023).
+        let mut state = playing();
+        state.left_paddle.shield_ticks = SHIELD_TICKS;
+        state.power_ups.push(PowerUp {
+            kind: PowerUpKind::PaddleLonger,
+            pos: Vec2 {
+                x: PADDLE_INSET,
+                y: state.left_paddle.y,
+            },
+            ticks: 100,
+        });
+        tick(&mut state, Input::neutral(), Input::neutral());
+        assert!(
+            state.power_ups.is_empty(),
+            "the shield turned the power-up aside"
+        );
+        assert!(state.left_paddle.effects.is_empty(), "no effect landed");
+    }
+
+    #[test]
+    fn a_shield_does_not_turn_a_buff_pickup_aside() {
+        // The shield turns aside the power-ups drifting toward the spender's
+        // plane — but a buff pickup is not one of them: a shielded paddle still
+        // catches it and banks it (ADR 0023).
+        let mut state = playing();
+        state.left_paddle.shield_ticks = SHIELD_TICKS;
+        state.buff_pickups.push(BuffPickup {
+            kind: BuffKind::Rapid,
+            pos: Vec2 {
+                x: PADDLE_INSET,
+                y: state.left_paddle.y,
+            },
+            ticks: 100,
+        });
+        tick(&mut state, Input::neutral(), Input::neutral());
+        assert!(
+            state.buff_pickups.is_empty(),
+            "the shield did not turn the buff pickup aside"
+        );
+        assert_eq!(
+            state.left_paddle.buffs,
+            vec![BuffKind::Rapid],
+            "the shielded paddle still caught the buff"
+        );
+    }
+
+    #[test]
+    fn a_shield_does_not_turn_a_ball_sprung_power_up_aside() {
+        // The shield's ward is scoped to the power-ups a paddle springs: a
+        // ball-sprung drop is not one of them, so a shielded paddle does not
+        // turn it aside — the drop drifts on, untouched (ADR 0023).
+        let mut state = playing();
+        state.left_paddle.shield_ticks = SHIELD_TICKS;
+        state.power_ups.push(PowerUp {
+            kind: PowerUpKind::BallFaster,
+            pos: Vec2 {
+                x: PADDLE_INSET,
+                y: state.left_paddle.y,
+            },
+            ticks: 100,
+        });
+        tick(&mut state, Input::neutral(), Input::neutral());
+        assert_eq!(
+            state.power_ups.len(),
+            1,
+            "the shield did not turn the ball-sprung drop aside"
+        );
+        assert!(state.left_paddle.effects.is_empty(), "no effect landed");
+    }
+
+    #[test]
+    fn the_nitro_hastens_the_balls_motion() {
+        // With the nitro live the balls cover more ground per tick, while their
+        // own velocity is untouched — the boost rides on the motion (ADR 0023).
+        let mut plain = playing();
+        plain.bricks.clear();
+        plain.balls[0].pos = Vec2 {
+            x: COURT_WIDTH / 2.0,
+            y: COURT_HEIGHT / 2.0,
+        };
+        plain.balls[0].vel = Vec2 { x: 10.0, y: 0.0 };
+        let mut boosted = plain.clone();
+        boosted.nitro_ticks = NITRO_TICKS;
+        tick(&mut plain, Input::neutral(), Input::neutral());
+        tick(&mut boosted, Input::neutral(), Input::neutral());
+        let plain_dx = plain.balls[0].pos.x - COURT_WIDTH / 2.0;
+        let boosted_dx = boosted.balls[0].pos.x - COURT_WIDTH / 2.0;
+        assert!(boosted_dx > plain_dx, "the nitro carries the ball farther");
+        assert_eq!(
+            boosted.balls[0].vel.x, plain.balls[0].vel.x,
+            "the nitro leaves the ball's own velocity alone"
+        );
+    }
+
+    #[test]
+    fn a_spent_nitro_is_live_then_ages() {
+        // The nitro, spent, is live for its short window and then counts down
+        // (ADR 0023).
+        let mut state = playing();
+        state.left_paddle.buffs = vec![BuffKind::Nitro];
+        let press = Input {
+            up: false,
+            down: false,
+            action: true,
+        };
+        tick(&mut state, press, Input::neutral());
+        assert!(
+            state.nitro_ticks > 0,
+            "the spent nitro is live for its window"
+        );
+        for _ in 0..NITRO_TICKS {
+            tick(&mut state, Input::neutral(), Input::neutral());
+        }
+        assert_eq!(state.nitro_ticks, 0, "the nitro aged out");
+    }
+
+    #[test]
+    fn the_nitro_clamps_to_the_speed_ceiling() {
+        // The nitro's boost is clamped to the speed ceiling, so a fast ball does
+        // not fly faster than the court allows even mid-burst (ADR 0023).
+        let mut state = playing();
+        state.bricks.clear();
+        state.nitro_ticks = NITRO_TICKS;
+        // A ball already moving fast: the nitro would carry its motion past the
+        // ceiling, but the clamp holds it back.
+        state.balls[0].pos = Vec2 {
+            x: COURT_WIDTH / 2.0,
+            y: COURT_HEIGHT / 2.0,
+        };
+        state.balls[0].vel = Vec2 { x: 30.0, y: 0.0 };
+        tick(&mut state, Input::neutral(), Input::neutral());
+        let dt = 1.0 / f64::from(TICK_RATE);
+        let moved = state.balls[0].pos.x - COURT_WIDTH / 2.0;
+        assert!(
+            moved > state.balls[0].vel.x * dt,
+            "the nitro carries the ball farther than its own velocity"
+        );
+        assert!(
+            moved <= state.config.max_ball_speed * dt + 1e-9,
+            "the nitro holds the ball to the speed ceiling"
+        );
+    }
+
+    #[test]
+    fn a_spent_fireball_wins_the_point_on_landing() {
+        // The fireball, spent, flies toward the far paddle; on landing it wins
+        // the point for its spender — the far side loses it (ADR 0023).
+        let mut state = playing();
+        state.left_paddle.buffs = vec![BuffKind::Fireball];
+        let press = Input {
+            up: false,
+            down: false,
+            action: true,
+        };
+        tick(&mut state, press, Input::neutral());
+        assert!(
+            state.left_paddle.buffs.is_empty(),
+            "the press spent the fireball"
+        );
+        assert_eq!(state.fireballs.len(), 1, "the press fired a fireball");
+        assert!(
+            state.fireballs[0].vel.x > 0.0,
+            "it flies right, toward the far paddle"
+        );
+        // Carry it to the far plane: it lands and the right side loses.
+        state.fireballs[0].pos.x = COURT_WIDTH - PADDLE_INSET - 0.1;
+        tick(&mut state, Input::neutral(), Input::neutral());
+        assert!(state.fireballs.is_empty(), "the fireball arrived");
+        assert_eq!(state.score.left, 1, "the spender scored");
+        assert_eq!(state.score.right, 0, "the far side lost the point");
+    }
+
+    #[test]
+    fn a_fireball_flying_left_wins_the_point_for_the_right() {
+        // The mirror of the rightward landing: the right paddle's fireball flies
+        // left and wins the point for the right when it lands (ADR 0023).
+        let mut state = playing();
+        state.right_paddle.buffs = vec![BuffKind::Fireball];
+        let press = Input {
+            up: false,
+            down: false,
+            action: true,
+        };
+        tick(&mut state, Input::neutral(), press);
+        assert_eq!(state.fireballs.len(), 1, "the press fired a fireball");
+        assert!(
+            state.fireballs[0].vel.x < 0.0,
+            "it flies left, toward the far paddle"
+        );
+        state.fireballs[0].pos.x = PADDLE_INSET + 0.1;
+        tick(&mut state, Input::neutral(), Input::neutral());
+        assert!(state.fireballs.is_empty(), "the fireball arrived");
+        assert_eq!(state.score.right, 1, "the spender scored");
+        assert_eq!(state.score.left, 0, "the far side lost the point");
+    }
+
+    #[test]
+    fn the_bank_is_first_in_first_out() {
+        // The spend is FIFO: the oldest buff is spent first, whatever its kind.
+        // A bank of [rapid, freeze] spends the rapid and keeps the freeze (ADR
+        // 0023).
+        let mut state = playing();
+        state.left_paddle.buffs = vec![BuffKind::Rapid, BuffKind::Freeze];
+        let press = Input {
+            up: false,
+            down: false,
+            action: true,
+        };
+        tick(&mut state, press, Input::neutral());
+        assert_eq!(
+            state.left_paddle.buffs,
+            vec![BuffKind::Freeze],
+            "the rapid went first"
+        );
+        assert!(
+            state.icicles.is_empty(),
+            "spending the rapid fired no icicle"
+        );
+        assert!(
+            state
+                .left_paddle
+                .effects
+                .iter()
+                .any(|effect| effect.kind == PowerUpKind::PaddleFaster),
+            "the rapid quickened the paddle"
+        );
+    }
+
+    #[test]
+    fn a_spent_fireball_can_win_the_match() {
+        // A fireball that lands with its spender one point from victory ends the
+        // match for them: the fireball wins a point, and a point can be the last
+        // one (ADR 0023).
+        let mut state = playing();
+        state.score.left = WINNING_SCORE - 1;
+        state.left_paddle.buffs = vec![BuffKind::Fireball];
+        let press = Input {
+            up: false,
+            down: false,
+            action: true,
+        };
+        tick(&mut state, press, Input::neutral());
+        assert_eq!(state.fireballs.len(), 1, "the press fired a fireball");
+        // Carry it to the far plane: it lands and wins the match.
+        state.fireballs[0].pos.x = COURT_WIDTH - PADDLE_INSET - 0.1;
+        tick(&mut state, Input::neutral(), Input::neutral());
+        assert_eq!(
+            state.status,
+            MatchStatus::Finished,
+            "the fireball ended the match"
+        );
+        assert_eq!(
+            state.score.left, WINNING_SCORE,
+            "the spender reached the winning score"
+        );
+    }
+
+    #[test]
+    fn a_winning_fireball_does_not_score_a_second_time() {
+        // A fireball that lands on the very tick the last ball exits must not
+        // award the point twice: the fireball decides the match, and the ball
+        // still crossing the line is cleared with it rather than scoring again
+        // (ADR 0023).
+        let mut state = playing();
+        state.score.left = WINNING_SCORE - 1;
+        state.left_paddle.buffs = vec![BuffKind::Fireball];
+        let press = Input {
+            up: false,
+            down: false,
+            action: true,
+        };
+        tick(&mut state, press, Input::neutral());
+        assert_eq!(state.fireballs.len(), 1, "the press fired a fireball");
+        // The ball, a stride from the left wall and off the paddle's line, flies
+        // left and would cross it on the landing tick.
+        state.balls[0].pos = Vec2 { x: 0.2, y: 2.0 };
+        state.balls[0].vel = Vec2 {
+            x: -BALL_SPEED,
+            y: 0.0,
+        };
+        // Carry the fireball to the far plane: it lands on that same tick.
+        state.fireballs[0].pos.x = COURT_WIDTH - PADDLE_INSET - 0.1;
+        tick(&mut state, Input::neutral(), Input::neutral());
+        assert_eq!(
+            state.status,
+            MatchStatus::Finished,
+            "the fireball ended the match"
+        );
+        assert_eq!(
+            state.score.left, WINNING_SCORE,
+            "the fireball scored the winning point"
+        );
+        assert_eq!(
+            state.score.right, 0,
+            "the exiting ball scored no second point"
+        );
     }
 }

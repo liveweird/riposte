@@ -6,6 +6,10 @@ export type Mode = "online" | "hotseat" | "cpu";
 /** One glyph per banked buff, so the inventory reads at a glance (ADR 0020). */
 const BUFF_ICONS: Record<BuffKind, string> = {
   freeze: "❄",
+  rapid: "⚡",
+  shield: "🛡",
+  nitro: "💨",
+  fireball: "🔥",
 };
 
 /**

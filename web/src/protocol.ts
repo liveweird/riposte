@@ -16,7 +16,7 @@ export type PowerUpKind =
   | "magnet_attract"
   | "magnet_repel";
 
-export type BuffKind = "freeze";
+export type BuffKind = "freeze" | "rapid" | "shield" | "nitro" | "fireball";
 
 export type ActiveEffect = {
   /**
@@ -66,6 +66,17 @@ export type Icicle = {
   pos: Vec2;
   /**
    * The icicle's velocity, in court units per second.
+   */
+  vel: Vec2;
+};
+
+export type Fireball = {
+  /**
+   * The fireball's position.
+   */
+  pos: Vec2;
+  /**
+   * The fireball's velocity, in court units per second.
    */
   vel: Vec2;
 };
@@ -131,6 +142,12 @@ export type Paddle = {
    * down (ADR 0020). `serde(default)` keeps pre-action snapshots parseable.
    */
   action_held: boolean;
+  /**
+   * Ticks the paddle's shield is raised for: while positive, the power-ups
+   * drifting toward this paddle's plane are turned aside instead of caught
+   * (ADR 0023). `serde(default)` keeps pre-shield snapshots parseable.
+   */
+  shield_ticks: number;
 };
 
 export type Score = { left: number; right: number };
@@ -249,6 +266,12 @@ export type GameState = {
    */
   icicles: Array<Icicle>;
   /**
+   * The fireballs in flight toward the paddles (ADR 0023): the projectiles a
+   * spent fireball buff fires. On arrival one wins the point for its spender.
+   * `serde(default)` keeps pre-fireball snapshots parseable.
+   */
+  fireballs: Array<Fireball>;
+  /**
    * The usable buffs waiting on the court, to be caught and banked (ADR
    * 0020). `serde(default)` keeps pre-buff snapshots parseable.
    */
@@ -259,6 +282,12 @@ export type GameState = {
    * snapshots parseable.
    */
   buff_spawn_ticks: number;
+  /**
+   * Ticks the nitro is accelerating every ball for (ADR 0023): while positive
+   * the balls move faster than their own velocity carries them. `serde(default)`
+   * keeps pre-nitro snapshots parseable.
+   */
+  nitro_ticks: number;
   /**
    * The rules this match is played with (ADR 0014). `serde(default)` keeps
    * snapshots from before the config existed parseable: a missing config

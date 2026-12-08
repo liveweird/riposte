@@ -78,6 +78,11 @@ pub struct Paddle {
     /// down (ADR 0020). `serde(default)` keeps pre-action snapshots parseable.
     #[serde(default)]
     pub action_held: bool,
+    /// Ticks the paddle's shield is raised for: while positive, the power-ups
+    /// drifting toward this paddle's plane are turned aside instead of caught
+    /// (ADR 0023). `serde(default)` keeps pre-shield snapshots parseable.
+    #[serde(default)]
+    pub shield_ticks: u32,
 }
 
 /// One power-up effect running on a paddle, with its own expiry timer.
@@ -139,6 +144,15 @@ pub struct PowerUp {
 pub enum BuffKind {
     /// Fire an icicle that freezes the opponent's paddle where it lands.
     Freeze,
+    /// Speed your own paddle up for a short burst (ADR 0023).
+    Rapid,
+    /// Raise a shield that turns aside the power-ups drifting toward you
+    /// (ADR 0023).
+    Shield,
+    /// Accelerate every ball for a very short burst (ADR 0023).
+    Nitro,
+    /// Fire a fireball that wins the point outright when it lands (ADR 0023).
+    Fireball,
 }
 
 /// A usable buff waiting on the court, to be caught and banked (ADR 0020). It
@@ -163,6 +177,18 @@ pub struct Icicle {
     /// The icicle's position.
     pub pos: Vec2,
     /// The icicle's velocity, in court units per second.
+    pub vel: Vec2,
+}
+
+/// A fireball in flight toward the opponent's paddle (ADR 0023): the projectile
+/// a spent fireball buff fires. It flies straight from the spender's plane and,
+/// on arrival, wins the point for the spender — the far paddle's owner loses it.
+/// Like the icicle it ignores walls, bricks, and the ball.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, TS)]
+pub struct Fireball {
+    /// The fireball's position.
+    pub pos: Vec2,
+    /// The fireball's velocity, in court units per second.
     pub vel: Vec2,
 }
 
@@ -278,6 +304,11 @@ pub struct GameState {
     /// had anyway.
     #[serde(default)]
     pub icicles: Vec<Icicle>,
+    /// The fireballs in flight toward the paddles (ADR 0023): the projectiles a
+    /// spent fireball buff fires. On arrival one wins the point for its spender.
+    /// `serde(default)` keeps pre-fireball snapshots parseable.
+    #[serde(default)]
+    pub fireballs: Vec<Fireball>,
     /// The usable buffs waiting on the court, to be caught and banked (ADR
     /// 0020). `serde(default)` keeps pre-buff snapshots parseable.
     #[serde(default)]
@@ -287,6 +318,11 @@ pub struct GameState {
     /// snapshots parseable.
     #[serde(default)]
     pub buff_spawn_ticks: u32,
+    /// Ticks the nitro is accelerating every ball for (ADR 0023): while positive
+    /// the balls move faster than their own velocity carries them. `serde(default)`
+    /// keeps pre-nitro snapshots parseable.
+    #[serde(default)]
+    pub nitro_ticks: u32,
     /// The rules this match is played with (ADR 0014). `serde(default)` keeps
     /// snapshots from before the config existed parseable: a missing config
     /// means the defaults, which is what those matches played with anyway.

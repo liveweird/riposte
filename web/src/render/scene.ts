@@ -101,20 +101,32 @@ const MAGNET_PULSE_RATE = 0.18;
 // simulation ticks.
 const BRICK_COLOR = 0xc0765a;
 const BRICK_DEPTH = 1.0;
-// The icicle and the buff pickup (ADR 0020): the icicle is an icy shard fired
-// from the paddle's plane that ices the far paddle on arrival; the buff pickup
-// is a frost gem waiting to be caught and banked. Both read cold and distinct
-// from the warm power-up gems, so the court tells the two apart at a glance.
+// The icicle and the buff pickups (ADR 0020, ADR 0023): the icicle is an icy
+// shard fired from the paddle's plane that ices the far paddle on arrival; the
+// buff pickups are gems waiting to be caught and banked. The shelf has grown
+// past ice, so each gem now wears its buff's own hue — cold for the freeze,
+// warm for the fire and the bursts — and still reads distinct from the
+// power-up gems, so the court tells the two apart at a glance.
 const ICICLE_RADIUS = 0.22;
 const ICICLE_LENGTH = 1.1;
 const ICICLE_COLOR = 0xcfeaff;
 const ICICLE_EMISSIVE = 0x66aaff;
 const ICICLE_EMISSIVE_INTENSITY = 0.8;
+// The fireball (ADR 0023): a sphere of fire flown at the far paddle, hot where
+// the icicle is cold — a bright core with an ember glow, unmistakable in flight.
+const FIREBALL_RADIUS = 0.3;
+const FIREBALL_COLOR = 0xff5522;
+const FIREBALL_EMISSIVE = 0xff2200;
+const FIREBALL_EMISSIVE_INTENSITY = 0.9;
 const BUFF_RADIUS = 0.5;
 const BUFF_PULSE_RATE = 0.3;
 const BUFF_PULSE_SPAN = 0.1;
 const BUFF_COLORS: Record<BuffKind, number> = {
   freeze: FROST_COLOR,
+  rapid: 0xffcc33,
+  shield: 0x55bbee,
+  nitro: 0xff8811,
+  fireball: 0xff3322,
 };
 
 /** The look a paddle wears while its effects run: pure data, so the tests
@@ -222,6 +234,7 @@ export class GameScene {
   readonly bricks: THREE.Mesh[] = [];
   readonly drips: THREE.Mesh[] = [];
   readonly icicles: THREE.Mesh[] = [];
+  readonly fireballs: THREE.Mesh[] = [];
   readonly buffPickups: THREE.Mesh[] = [];
   readonly leftWall: THREE.Mesh;
   readonly rightWall: THREE.Mesh;
@@ -233,6 +246,7 @@ export class GameScene {
   #ballGeometry: THREE.SphereGeometry;
   #brickGeometry: THREE.BoxGeometry;
   #icicleGeometry: THREE.ConeGeometry;
+  #fireballGeometry: THREE.SphereGeometry;
   #cameraBase: THREE.Vector3;
   #cameraBaseQuat: THREE.Quaternion;
 
@@ -277,6 +291,9 @@ export class GameScene {
     // One icy shard geometry serves every icicle; each mesh is rotated to point
     // where it flies (ADR 0020).
     this.#icicleGeometry = new THREE.ConeGeometry(ICICLE_RADIUS, ICICLE_LENGTH, 8);
+    // One sphere of fire serves every fireball (ADR 0023); a sphere reads the
+    // same from any angle, so no rotation is needed.
+    this.#fireballGeometry = new THREE.SphereGeometry(FIREBALL_RADIUS, 16, 12);
     // The power-up walls stand behind each paddle's plane, rising exactly
     // while that paddle carries the wall effect (ADR 0013).
     this.leftWall = this.#powerUpWall();
@@ -332,6 +349,7 @@ export class GameScene {
     this.#syncBricks(state, offsetX, offsetY);
     this.#syncDrips(state, offsetX, offsetY);
     this.#syncIcicles(state, offsetX, offsetY);
+    this.#syncFireballs(state, offsetX, offsetY);
     this.#syncBuffPickups(state, offsetX, offsetY);
     this.#syncWalls(state);
     this.#syncMagnets(state, offsetX, offsetY);
@@ -563,9 +581,38 @@ export class GameScene {
     }
   }
 
-  /** Place one frost gem per buff pickup waiting on the court (ADR 0020): a
+  /** Place one sphere of fire per fireball in flight (ADR 0023): the projectile
+   * a spent fireball buff flies at the far paddle. The pool grows on demand and
+   * hides its surplus, as every other pool does. */
+  #syncFireballs(state: GameState, offsetX: number, offsetY: number): void {
+    while (this.fireballs.length < state.fireballs.length) {
+      const mesh = new THREE.Mesh(
+        this.#fireballGeometry,
+        new THREE.MeshStandardMaterial({
+          color: FIREBALL_COLOR,
+          emissive: FIREBALL_EMISSIVE,
+          emissiveIntensity: FIREBALL_EMISSIVE_INTENSITY,
+          roughness: 0.3,
+          metalness: 0.1,
+        }),
+      );
+      this.fireballs.push(mesh);
+      this.scene.add(mesh);
+    }
+    state.fireballs.forEach((fireball, i) => {
+      const mesh = this.fireballs[i];
+      mesh.visible = true;
+      mesh.position.set(fireball.pos.x - offsetX, fireball.pos.y - offsetY, BALL_HEIGHT);
+    });
+    for (let i = state.fireballs.length; i < this.fireballs.length; i += 1) {
+      this.fireballs[i].visible = false;
+    }
+  }
+
+  /** Place one gem per buff pickup waiting on the court (ADR 0020, ADR 0023): a
    * bankable buff, distinct from a power-up's instant gem by shape, hue, and a
-   * gentle pulse. The pool grows on demand and hides its surplus. */
+   * gentle pulse, and wearing its buff's own colour. The pool grows on demand
+   * and hides its surplus. */
   #syncBuffPickups(state: GameState, offsetX: number, offsetY: number): void {
     while (this.buffPickups.length < state.buff_pickups.length) {
       const mesh = new THREE.Mesh(
