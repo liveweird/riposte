@@ -89,9 +89,12 @@ const HEAT_SPAN_INTENSITY = 0.6;
 // The power-up wall: a translucent barrier behind the paddle's plane.
 const POWERUP_WALL_THICKNESS = 0.3;
 const POWERUP_WALL_COLOR = 0x8fb7dd;
-// The magnet field (ADR 0017): a translucent disc of MAGNET_RANGE around each
-// paddle carrying a magnet, pulsing gently so the field reads as alive — the
-// force itself is invisible, so the reach is what the player sees.
+// The magnet (ADR 0017, ADR 0025): a floating object at the court's centre,
+// deployed when a paddle catches a magnet power-up. The object is a glowing
+// orb; its field is a translucent disc of MAGNET_RANGE around it, pulsing
+// gently so the field reads as alive — the force itself is invisible, so the
+// reach is what the player sees.
+const MAGNET_ORB_RADIUS = 0.35;
 const MAGNET_OPACITY_MIN = 0.1;
 const MAGNET_OPACITY_SPAN = 0.12;
 const MAGNET_PULSE_RATE = 0.18;
@@ -238,8 +241,8 @@ export class GameScene {
   readonly buffPickups: THREE.Mesh[] = [];
   readonly leftWall: THREE.Mesh;
   readonly rightWall: THREE.Mesh;
-  readonly leftMagnet: THREE.Mesh;
-  readonly rightMagnet: THREE.Mesh;
+  readonly magnetFields: THREE.Mesh[] = [];
+  readonly magnetOrbs: THREE.Mesh[] = [];
   readonly trail: THREE.Points;
   readonly particles: THREE.Points;
   #ballLight: THREE.PointLight;
@@ -247,6 +250,8 @@ export class GameScene {
   #brickGeometry: THREE.BoxGeometry;
   #icicleGeometry: THREE.ConeGeometry;
   #fireballGeometry: THREE.SphereGeometry;
+  #magnetOrbGeometry: THREE.SphereGeometry;
+  #magnetFieldGeometry: THREE.CircleGeometry;
   #cameraBase: THREE.Vector3;
   #cameraBaseQuat: THREE.Quaternion;
 
@@ -294,6 +299,12 @@ export class GameScene {
     // One sphere of fire serves every fireball (ADR 0023); a sphere reads the
     // same from any angle, so no rotation is needed.
     this.#fireballGeometry = new THREE.SphereGeometry(FIREBALL_RADIUS, 16, 12);
+    // One sphere serves every floating magnet's object (ADR 0025); the fields
+    // and orbs grow on demand in sync, so nothing is fixed here.
+    this.#magnetOrbGeometry = new THREE.SphereGeometry(MAGNET_ORB_RADIUS, 16, 12);
+    // One disc geometry serves every floating magnet's field, as one sphere
+    // serves every orb (ADR 0025).
+    this.#magnetFieldGeometry = new THREE.CircleGeometry(MAGNET_RANGE, 48);
     // The power-up walls stand behind each paddle's plane, rising exactly
     // while that paddle carries the wall effect (ADR 0013).
     this.leftWall = this.#powerUpWall();
@@ -301,13 +312,6 @@ export class GameScene {
     this.rightWall = this.#powerUpWall();
     this.rightWall.position.x = COURT_WIDTH - PADDLE_INSET + WALL_BEHIND - COURT_WIDTH / 2;
     this.scene.add(this.leftWall, this.rightWall);
-
-    // The magnet fields spread from each paddle's plane, showing exactly
-    // while that paddle carries a magnet (ADR 0017). Their centres follow the
-    // paddle in sync; only their hue and pulse change here.
-    this.leftMagnet = this.#magnetField();
-    this.rightMagnet = this.#magnetField();
-    this.scene.add(this.leftMagnet, this.rightMagnet);
 
     this.trail = this.#cloud(TRAIL_MAX, TRAIL_SIZE, TRAIL_COLOR);
     this.particles = this.#cloud(PARTICLE_MAX, PARTICLE_SIZE, PARTICLE_COLOR);
@@ -662,53 +666,55 @@ export class GameScene {
     return wall;
   }
 
-  /** Spread each paddle's magnet field exactly while it carries a magnet,
-   * following the paddle and pulsing with the tick (ADR 0017). */
+  /** Place one floating magnet per deployed field (ADR 0025): the object
+   * itself — a glowing orb — and the translucent field of MAGNET_RANGE around
+   * it, coloured by polarity and pulsing with the tick. The pools grow on
+   * demand and hide their surplus, as every other pool does. */
   #syncMagnets(state: GameState, offsetX: number, offsetY: number): void {
-    this.#syncOneMagnet(
-      this.leftMagnet,
-      state.left_paddle,
-      PADDLE_INSET,
-      offsetX,
-      offsetY,
-      state.tick,
-    );
-    this.#syncOneMagnet(
-      this.rightMagnet,
-      state.right_paddle,
-      COURT_WIDTH - PADDLE_INSET,
-      offsetX,
-      offsetY,
-      state.tick,
-    );
-  }
-
-  #syncOneMagnet(
-    mesh: THREE.Mesh,
-    paddle: GameState["left_paddle"],
-    planeX: number,
-    offsetX: number,
-    offsetY: number,
-    tick: number,
-  ): void {
-    const attract = paddle.effects.some((effect) => effect.kind === "magnet_attract");
-    const repel = paddle.effects.some((effect) => effect.kind === "magnet_repel");
-    mesh.visible = attract || repel;
-    if (!mesh.visible) {
-      return;
+    while (this.magnetFields.length < state.magnets.length) {
+      const field = this.#magnetField();
+      const orb = new THREE.Mesh(
+        this.#magnetOrbGeometry,
+        new THREE.MeshStandardMaterial({
+          color: POWERUP_COLORS.magnet_attract,
+          emissive: POWERUP_COLORS.magnet_attract,
+          emissiveIntensity: 0.9,
+          roughness: 0.3,
+          metalness: 0.1,
+        }),
+      );
+      orb.visible = false;
+      this.magnetFields.push(field);
+      this.magnetOrbs.push(orb);
+      this.scene.add(field, orb);
     }
-    // The field is centred on the paddle's plane and follows it; both magnets
-    // at once cancel in the sim, and the field shows the pull's hue.
-    mesh.position.set(planeX - offsetX, paddle.y - offsetY, PADDLE_DEPTH / 2);
-    const material = mesh.material as THREE.MeshBasicMaterial;
-    material.color.setHex(attract ? POWERUP_COLORS.magnet_attract : POWERUP_COLORS.magnet_repel);
-    const pulse = 0.5 + 0.5 * Math.sin(tick * MAGNET_PULSE_RATE);
-    material.opacity = MAGNET_OPACITY_MIN + MAGNET_OPACITY_SPAN * pulse;
+    state.magnets.forEach((magnet, i) => {
+      const hue = magnet.attracting ? POWERUP_COLORS.magnet_attract : POWERUP_COLORS.magnet_repel;
+      const field = this.magnetFields[i];
+      field.visible = true;
+      field.position.set(magnet.pos.x - offsetX, magnet.pos.y - offsetY, PADDLE_DEPTH / 2);
+      const material = field.material as THREE.MeshBasicMaterial;
+      material.color.setHex(hue);
+      const pulse = 0.5 + 0.5 * Math.sin(state.tick * MAGNET_PULSE_RATE);
+      material.opacity = MAGNET_OPACITY_MIN + MAGNET_OPACITY_SPAN * pulse;
+      // The object floats at the ball's height, a glowing orb at the centre of
+      // the field it spreads.
+      const orb = this.magnetOrbs[i];
+      orb.visible = true;
+      orb.position.set(magnet.pos.x - offsetX, magnet.pos.y - offsetY, BALL_HEIGHT);
+      const orbMaterial = orb.material as THREE.MeshStandardMaterial;
+      orbMaterial.color.setHex(hue);
+      orbMaterial.emissive.setHex(hue);
+    });
+    for (let i = state.magnets.length; i < this.magnetFields.length; i += 1) {
+      this.magnetFields[i].visible = false;
+      this.magnetOrbs[i].visible = false;
+    }
   }
 
   #magnetField(): THREE.Mesh {
     const field = new THREE.Mesh(
-      new THREE.CircleGeometry(MAGNET_RANGE, 48),
+      this.#magnetFieldGeometry,
       new THREE.MeshBasicMaterial({
         color: POWERUP_COLORS.magnet_attract,
         transparent: true,

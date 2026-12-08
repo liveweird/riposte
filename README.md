@@ -50,6 +50,9 @@ in the browser.
 > rapid, shield, nitro, fireball — each at its own moment, the bank still
 > first-in first-out
 > ([ADR 0024](docs/adr/0024-the-cpu-wields-the-shelf.md)).
+> The magnets leave the paddle: a caught magnet deploys a floating object at
+> the court's centre, bending every ball within its reach until it fades
+> ([ADR 0025](docs/adr/0025-the-magnets-float.md)).
 
 Two paddles, one ball, first to 11. Play online, hotseat, or against the CPU
 — on a 3D court that keeps growing.

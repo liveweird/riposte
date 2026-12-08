@@ -116,11 +116,11 @@ pub enum PowerUpKind {
     /// A cursed ball joins; striking it curses the striker. Springs off the
     /// ball; negative.
     ToxicBall,
-    /// A field pulls the ball toward the paddle. Springs off a paddle;
+    /// A field pulls the ball toward a floating magnet. Springs off a paddle;
     /// positive.
     MagnetAttract,
-    /// A field pushes the ball away from the paddle. Springs off a paddle;
-    /// positive.
+    /// A field pushes the ball away from a floating magnet. Springs off a
+    /// paddle; positive.
     MagnetRepel,
 }
 
@@ -190,6 +190,21 @@ pub struct Fireball {
     pub pos: Vec2,
     /// The fireball's velocity, in court units per second.
     pub vel: Vec2,
+}
+
+/// A magnet floating in the middle of the court (ADR 0025): a field that pulls
+/// or pushes every ball within its reach, anchored to this object rather than
+/// to a paddle. It is deployed when a paddle catches a magnet power-up and
+/// fades when its window runs out.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, TS)]
+pub struct Magnet {
+    /// The magnet's position — the field radiates from here.
+    pub pos: Vec2,
+    /// Which field this is: `true` pulls the ball toward the magnet, `false`
+    /// pushes it away.
+    pub attracting: bool,
+    /// Ticks left before the field fades.
+    pub ticks: u32,
 }
 
 /// The rules a match is played with (ADR 0014).
@@ -309,6 +324,11 @@ pub struct GameState {
     /// `serde(default)` keeps pre-fireball snapshots parseable.
     #[serde(default)]
     pub fireballs: Vec<Fireball>,
+    /// The magnets floating in the middle of the court (ADR 0025): fields a
+    /// caught magnet power-up deploys, bending every ball within their reach
+    /// until they fade. `serde(default)` keeps pre-magnet snapshots parseable.
+    #[serde(default)]
+    pub magnets: Vec<Magnet>,
     /// The usable buffs waiting on the court, to be caught and banked (ADR
     /// 0020). `serde(default)` keeps pre-buff snapshots parseable.
     #[serde(default)]

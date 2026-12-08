@@ -64,6 +64,7 @@ fn state_json_matches_the_server_snapshot_shape() {
             "fireballs",
             "icicles",
             "left_paddle",
+            "magnets",
             "nitro_ticks",
             "power_ups",
             "right_paddle",
@@ -96,6 +97,8 @@ fn state_json_matches_the_server_snapshot_shape() {
     assert!(value["fireballs"].is_array());
     assert!(value["buff_pickups"].is_array());
     assert!(value["nitro_ticks"].is_number());
+    // The floating magnets ride with the state (ADR 0025).
+    assert!(value["magnets"].is_array());
     // The rules ride with the state (ADR 0014).
     assert!(value["config"]["winning_score"].is_number());
     assert!(value["config"]["ball_speed"].is_number());

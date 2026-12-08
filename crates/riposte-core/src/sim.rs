@@ -5,8 +5,8 @@
 
 use crate::input::Input;
 use crate::state::{
-    ActiveEffect, Ball, Brick, BuffKind, BuffPickup, Fireball, GameState, Icicle, MatchConfig,
-    MatchStatus, Paddle, PowerUp, PowerUpKind, Score, Vec2,
+    ActiveEffect, Ball, Brick, BuffKind, BuffPickup, Fireball, GameState, Icicle, Magnet,
+    MatchConfig, MatchStatus, Paddle, PowerUp, PowerUpKind, Score, Vec2,
 };
 
 /// Simulation ticks per second.
@@ -72,9 +72,9 @@ pub const PADDLE_POWERUP_DRIFT_SPEED: f64 = 3.0;
 pub const BALL_FASTER_FACTOR: f64 = 1.25;
 /// The wall rises this far behind the paddle's plane.
 pub const WALL_BEHIND: f64 = 0.5;
-/// A magnet's field reaches this far from the paddle's plane, in court units:
-/// inside the reach the ball is pulled or pushed, outside it the field is
-/// silent. The renderer draws the field at this radius (ADR 0017).
+/// A magnet's field reaches this far from the object, in court units: inside
+/// the reach the ball is pulled or pushed, outside it the field is silent. The
+/// renderer draws the field at this radius (ADR 0017, ADR 0025).
 pub const MAGNET_RANGE: f64 = 6.0;
 
 /// How many times spawning tries to honour the minimum distance.
@@ -100,7 +100,7 @@ const CATCH_EPSILON: f64 = 0.001;
 /// A magnet's pull or push on a ball within its reach, in court units per
 /// second squared: the velocity change per tick is this divided by the tick
 /// rate, enough to bend a rally visibly without teleporting the ball (ADR
-/// 0017).
+/// 0017, ADR 0025).
 const MAGNET_FORCE: f64 = 15.0;
 /// The default of the spin-strength knob (ADR 0019): the base feel. A
 /// multiplier on the spin a moving paddle imparts at contact — `0` is no
@@ -309,6 +309,7 @@ impl GameState {
             spawn_rng,
             icicles: Vec::new(),
             fireballs: Vec::new(),
+            magnets: Vec::new(),
             buff_pickups: Vec::new(),
             buff_spawn_ticks,
             nitro_ticks: 0,
@@ -423,6 +424,10 @@ pub fn tick(state: &mut GameState, left: Input, right: Input) {
     if state.status != MatchStatus::Playing {
         return;
     }
+    // The magnets age whether or not the rally is live — their window is real
+    // time, like every other court object's — so a magnet deployed while a
+    // serve is held keeps counting down (ADR 0025).
+    age_magnets(state);
     if state.serve_ticks > 0 {
         state.serve_ticks -= 1;
         if state.serve_ticks == 0 {
@@ -430,7 +435,7 @@ pub fn tick(state: &mut GameState, left: Input, right: Input) {
         }
     } else {
         // The magnets bend the balls before they move, so this tick's motion
-        // already carries the pull or push (ADR 0017).
+        // already carries the pull or push (ADR 0017, ADR 0025).
         step_magnets(state);
         // The spin curls the balls before they move too, exactly like the
         // magnets: this tick's motion already carries the curve (ADR 0019).
@@ -599,58 +604,53 @@ fn collide_pair(a: &mut Ball, b: &mut Ball) {
     b.vel.y += approach * ny;
 }
 
-/// Bend every ball toward or away from the paddles whose magnets are running
-/// (ADR 0017). The force is applied before the balls move, so this tick's
-/// motion already carries it; a ball's speed is capped at the ceiling, so the
-/// field bends a rally without ever outrunning the rules.
+/// Age the court's magnets and drop the faded ones (ADR 0025). The window is
+/// real time — the magnets age whether or not the rally is live, exactly like
+/// every other court object's window — so a magnet deployed while a serve is
+/// held keeps counting down.
+fn age_magnets(state: &mut GameState) {
+    let GameState { magnets, .. } = state;
+    for magnet in magnets.iter_mut() {
+        magnet.ticks = magnet.ticks.saturating_sub(1);
+    }
+    magnets.retain(|magnet| magnet.ticks > 0);
+}
+
+/// Bend every ball within a living field's reach (ADR 0025). The force is
+/// applied before the balls move, so this tick's motion already carries it; a
+/// ball's speed is capped at the ceiling, so the field bends a rally without
+/// ever outrunning the rules.
 fn step_magnets(state: &mut GameState) {
     let GameState {
         balls,
-        left_paddle,
-        right_paddle,
+        magnets,
         config,
         ..
     } = state;
-    // The magnet sits on the paddle's plane at the paddle's centre: the left
-    // paddle pulls from its own plane, the right from its.
-    apply_magnets(left_paddle, PADDLE_INSET, balls, config);
-    apply_magnets(right_paddle, COURT_WIDTH - PADDLE_INSET, balls, config);
-}
-
-/// Apply one paddle's running magnets to every ball within reach. A ball feels
-/// the sum of the paddle's fields — an attract and a repel of equal strength
-/// cancel — and its speed is capped at the ceiling afterwards, direction
-/// preserved.
-fn apply_magnets(paddle: &Paddle, plane_x: f64, balls: &mut [Ball], config: &MatchConfig) {
-    // The signed strengths of the paddle's running magnets: +1 pulls, -1
-    // pushes. No magnets, no work.
-    let signs: Vec<f64> = paddle
-        .effects
-        .iter()
-        .filter_map(|effect| match effect.kind {
-            PowerUpKind::MagnetAttract => Some(1.0),
-            PowerUpKind::MagnetRepel => Some(-1.0),
-            _ => None,
-        })
-        .collect();
-    if signs.is_empty() {
-        return;
-    }
+    // Bend every ball within a living magnet's reach. Each field pulls or
+    // pushes along the line between ball and object, and the fields sum — an
+    // attract and a repel of equal strength cancel.
     let kick = MAGNET_FORCE / f64::from(TICK_RATE);
     for ball in balls.iter_mut() {
-        let dx = plane_x - ball.pos.x;
-        let dy = paddle.y - ball.pos.y;
-        let dist = dx.hypot(dy);
-        if dist == 0.0 || dist > MAGNET_RANGE {
+        let mut vx = 0.0;
+        let mut vy = 0.0;
+        for magnet in magnets.iter() {
+            let dx = magnet.pos.x - ball.pos.x;
+            let dy = magnet.pos.y - ball.pos.y;
+            let dist = dx.hypot(dy);
+            if dist == 0.0 || dist > MAGNET_RANGE {
+                continue;
+            }
+            let sign = if magnet.attracting { 1.0 } else { -1.0 };
+            let scale = kick / dist * sign;
+            vx += dx * scale;
+            vy += dy * scale;
+        }
+        if vx == 0.0 && vy == 0.0 {
             continue;
         }
-        // The unit direction times the per-tick kick, summed over the
-        // paddle's fields.
-        let scale = kick / dist;
-        for &sign in &signs {
-            ball.vel.x += dx * scale * sign;
-            ball.vel.y += dy * scale * sign;
-        }
+        ball.vel.x += vx;
+        ball.vel.y += vy;
         // Cap the speed at the ceiling, keeping the direction: the field
         // bends a rally, it does not accelerate it past the rules.
         let speed = ball.vel.x.hypot(ball.vel.y);
@@ -910,12 +910,13 @@ fn award(state: &mut GameState, right_scored: bool) {
         state.score.left += 1;
     }
     // The court clears on a point: every live power-up is removed, and so is
-    // every icicle in flight, every fireball, and every buff pickup waiting to
-    // be caught. The paddles' banked buffs and running effects are player
-    // state, not court, and survive the point (ADR 0020).
+    // every icicle in flight, every fireball, every floating magnet, and every
+    // buff pickup waiting to be caught. The paddles' banked buffs and running
+    // effects are player state, not court, and survive the point (ADR 0020).
     state.power_ups.clear();
     state.icicles.clear();
     state.fireballs.clear();
+    state.magnets.clear();
     state.buff_pickups.clear();
     let won = state.score.left >= state.config.winning_score
         || state.score.right >= state.config.winning_score;
@@ -1366,13 +1367,30 @@ fn collect_paddle_power_ups(state: &mut GameState) {
                 Side::Right => state.right_paddle.shield_ticks > 0,
             };
             if !shielded {
-                match side {
-                    Side::Left => {
-                        apply_effect(&mut state.left_paddle, power_up.kind, &state.config)
+                match power_up.kind {
+                    // A magnet is no paddle effect: it is deployed as a
+                    // floating object at the court's centre, bending every
+                    // ball within its reach until it fades (ADR 0025).
+                    PowerUpKind::MagnetAttract | PowerUpKind::MagnetRepel => {
+                        let attracting = power_up.kind == PowerUpKind::MagnetAttract;
+                        let ticks = state.config.effect_ticks;
+                        state.magnets.push(Magnet {
+                            pos: Vec2 {
+                                x: COURT_WIDTH / 2.0,
+                                y: COURT_HEIGHT / 2.0,
+                            },
+                            attracting,
+                            ticks,
+                        });
                     }
-                    Side::Right => {
-                        apply_effect(&mut state.right_paddle, power_up.kind, &state.config)
-                    }
+                    _ => match side {
+                        Side::Left => {
+                            apply_effect(&mut state.left_paddle, power_up.kind, &state.config)
+                        }
+                        Side::Right => {
+                            apply_effect(&mut state.right_paddle, power_up.kind, &state.config)
+                        }
+                    },
                 }
             }
             continue;
@@ -2088,21 +2106,22 @@ mod tests {
         );
     }
 
-    // --- magnets (ADR 0017) ---
+    // --- magnets (ADR 0017, ADR 0025) ---
 
     #[test]
-    fn a_magnet_pulls_the_ball_toward_its_paddle() {
+    fn a_magnet_pulls_the_ball_toward_itself() {
         let mut state = playing();
-        apply_effect(
-            &mut state.left_paddle,
-            PowerUpKind::MagnetAttract,
-            &state.config,
-        );
-        // The ball sits right of the left paddle, level with it, escaping.
-        state.balls[0].pos = Vec2 { x: 5.0, y: 9.0 };
+        // A floating magnet at the court's centre, pulling.
+        state.magnets.push(Magnet {
+            pos: Vec2 { x: 16.0, y: 9.0 },
+            attracting: true,
+            ticks: 100,
+        });
+        // The ball sits right of the magnet, level with it, escaping.
+        state.balls[0].pos = Vec2 { x: 20.0, y: 9.0 };
         state.balls[0].vel = Vec2 { x: 16.0, y: 0.0 };
         tick(&mut state, Input::neutral(), Input::neutral());
-        // The pull bent the ball back toward the paddle: it slowed its escape.
+        // The pull bent the ball back toward the magnet: it slowed its escape.
         assert!(
             state.balls[0].vel.x < 16.0,
             "the magnet pulled the ball back"
@@ -2110,17 +2129,17 @@ mod tests {
     }
 
     #[test]
-    fn a_magnet_pushes_the_ball_away_from_its_paddle() {
+    fn a_magnet_pushes_the_ball_away_from_itself() {
         let mut state = playing();
-        apply_effect(
-            &mut state.left_paddle,
-            PowerUpKind::MagnetRepel,
-            &state.config,
-        );
-        state.balls[0].pos = Vec2 { x: 5.0, y: 9.0 };
+        state.magnets.push(Magnet {
+            pos: Vec2 { x: 16.0, y: 9.0 },
+            attracting: false,
+            ticks: 100,
+        });
+        state.balls[0].pos = Vec2 { x: 20.0, y: 9.0 };
         state.balls[0].vel = Vec2 { x: 16.0, y: 0.0 };
         tick(&mut state, Input::neutral(), Input::neutral());
-        // The push sent the ball further from the paddle.
+        // The push sent the ball further from the magnet.
         assert!(
             state.balls[0].vel.x > 16.0,
             "the magnet pushed the ball away"
@@ -2128,19 +2147,20 @@ mod tests {
     }
 
     #[test]
-    fn a_paddle_holding_both_magnets_cancels_the_field() {
+    fn two_magnets_of_opposite_poles_cancel() {
         let mut state = playing();
-        apply_effect(
-            &mut state.left_paddle,
-            PowerUpKind::MagnetAttract,
-            &state.config,
-        );
-        apply_effect(
-            &mut state.left_paddle,
-            PowerUpKind::MagnetRepel,
-            &state.config,
-        );
-        state.balls[0].pos = Vec2 { x: 5.0, y: 9.0 };
+        let centre = Vec2 { x: 16.0, y: 9.0 };
+        state.magnets.push(Magnet {
+            pos: centre,
+            attracting: true,
+            ticks: 100,
+        });
+        state.magnets.push(Magnet {
+            pos: centre,
+            attracting: false,
+            ticks: 100,
+        });
+        state.balls[0].pos = Vec2 { x: 20.0, y: 9.0 };
         state.balls[0].vel = Vec2 { x: 16.0, y: 0.0 };
         tick(&mut state, Input::neutral(), Input::neutral());
         // Equal and opposite: the ball flies straight, the fields cancelling.
@@ -2149,15 +2169,39 @@ mod tests {
     }
 
     #[test]
+    fn two_magnets_at_distinct_positions_sum_their_fields() {
+        let mut state = playing();
+        // Two attractors at distinct positions: one level with the ball, one
+        // above it. Both are within reach; the ball feels their vector sum.
+        state.magnets.push(Magnet {
+            pos: Vec2 { x: 16.0, y: 9.0 },
+            attracting: true,
+            ticks: 100,
+        });
+        state.magnets.push(Magnet {
+            pos: Vec2 { x: 16.0, y: 12.0 },
+            attracting: true,
+            ticks: 100,
+        });
+        state.balls[0].pos = Vec2 { x: 20.0, y: 9.0 };
+        state.balls[0].vel = Vec2 { x: 16.0, y: 0.0 };
+        tick(&mut state, Input::neutral(), Input::neutral());
+        // The level magnet pulls the ball back along x; the upper one adds a
+        // sideways pull. Neither field alone bends the ball in both directions.
+        assert!(state.balls[0].vel.x < 16.0, "pulled back along x");
+        assert!(state.balls[0].vel.y > 0.0, "pulled up by the upper magnet");
+    }
+
+    #[test]
     fn a_ball_out_of_reach_feels_no_magnet() {
         let mut state = playing();
-        apply_effect(
-            &mut state.left_paddle,
-            PowerUpKind::MagnetAttract,
-            &state.config,
-        );
+        state.magnets.push(Magnet {
+            pos: Vec2 { x: 16.0, y: 9.0 },
+            attracting: true,
+            ticks: 100,
+        });
         // The ball sits well beyond the magnet's reach.
-        state.balls[0].pos = Vec2 { x: 20.0, y: 9.0 };
+        state.balls[0].pos = Vec2 { x: 28.0, y: 9.0 };
         state.balls[0].vel = Vec2 { x: 16.0, y: 0.0 };
         tick(&mut state, Input::neutral(), Input::neutral());
         assert!(near(state.balls[0].vel.x, 16.0), "out of reach, no pull");
@@ -2166,13 +2210,13 @@ mod tests {
     #[test]
     fn the_magnet_never_outruns_the_speed_ceiling() {
         let mut state = playing();
-        apply_effect(
-            &mut state.left_paddle,
-            PowerUpKind::MagnetRepel,
-            &state.config,
-        );
+        state.magnets.push(Magnet {
+            pos: Vec2 { x: 16.0, y: 9.0 },
+            attracting: false,
+            ticks: 100,
+        });
         // A ball at the ceiling, pushed by the field: the cap holds.
-        state.balls[0].pos = Vec2 { x: 5.0, y: 9.0 };
+        state.balls[0].pos = Vec2 { x: 20.0, y: 9.0 };
         state.balls[0].vel = Vec2 { x: 39.9, y: 0.0 };
         tick(&mut state, Input::neutral(), Input::neutral());
         let speed = state.balls[0].vel.x.hypot(state.balls[0].vel.y);
@@ -2183,7 +2227,7 @@ mod tests {
     }
 
     #[test]
-    fn a_paddle_springs_a_magnet() {
+    fn a_caught_magnet_deploys_a_floating_magnet() {
         let mut state = playing();
         let paddle_y = COURT_HEIGHT / 2.0;
         state.left_paddle.y = paddle_y;
@@ -2197,36 +2241,56 @@ mod tests {
         });
         tick(&mut state, Input::neutral(), Input::neutral());
         assert_eq!(state.power_ups.len(), 0, "the magnet was consumed");
+        assert_eq!(state.magnets.len(), 1, "a floating magnet was deployed");
+        let magnet = state.magnets[0];
+        assert!(magnet.attracting, "the pole follows the power-up");
         assert!(
-            state
+            near(magnet.pos.x, COURT_WIDTH / 2.0) && near(magnet.pos.y, COURT_HEIGHT / 2.0),
+            "the magnet floats at the court's centre"
+        );
+        assert!(
+            !state
                 .left_paddle
                 .effects
                 .iter()
                 .any(|effect| effect.kind == PowerUpKind::MagnetAttract),
-            "the magnet landed on the paddle"
+            "the magnet is no paddle effect"
         );
     }
 
     #[test]
-    fn the_magnet_acts_only_while_its_effect_runs() {
+    fn a_magnet_fades_after_its_window() {
         let mut state = playing();
-        apply_effect(
-            &mut state.left_paddle,
-            PowerUpKind::MagnetAttract,
-            &state.config,
-        );
-        state.balls[0].pos = Vec2 { x: 5.0, y: 9.0 };
+        state.magnets.push(Magnet {
+            pos: Vec2 { x: 16.0, y: 9.0 },
+            attracting: true,
+            ticks: 1,
+        });
+        tick(&mut state, Input::neutral(), Input::neutral());
+        // The window ran out: the magnet is gone with the tick that spent it.
+        assert!(state.magnets.is_empty(), "the magnet faded");
+    }
+
+    #[test]
+    fn the_magnet_acts_only_while_it_floats() {
+        let mut state = playing();
+        state.magnets.push(Magnet {
+            pos: Vec2 { x: 16.0, y: 9.0 },
+            attracting: true,
+            ticks: 100,
+        });
+        state.balls[0].pos = Vec2 { x: 20.0, y: 9.0 };
         state.balls[0].vel = Vec2 { x: 16.0, y: 0.0 };
         tick(&mut state, Input::neutral(), Input::neutral());
-        assert!(state.balls[0].vel.x < 16.0, "pulled while the effect runs");
-        // Expire the effect by hand: the field goes silent.
-        state.left_paddle.effects.clear();
-        state.balls[0].pos = Vec2 { x: 5.0, y: 9.0 };
+        assert!(state.balls[0].vel.x < 16.0, "pulled while it floats");
+        // Expire the magnet by hand: the field goes silent.
+        state.magnets.clear();
+        state.balls[0].pos = Vec2 { x: 20.0, y: 9.0 };
         state.balls[0].vel = Vec2 { x: 16.0, y: 0.0 };
         tick(&mut state, Input::neutral(), Input::neutral());
         assert!(
             near(state.balls[0].vel.x, 16.0),
-            "silent once the effect is gone"
+            "silent once the magnet is gone"
         );
     }
 
@@ -3057,8 +3121,9 @@ mod tests {
     #[test]
     fn a_point_clears_the_court_but_keeps_the_players_assets() {
         // On a point the court clears — every icicle and fireball in flight,
-        // every buff pickup waiting — while the paddles' banked buffs and
-        // running freeze are player state and survive (ADR 0020, ADR 0023).
+        // every floating magnet, every buff pickup waiting — while the paddles'
+        // banked buffs and running freeze are player state and survive (ADR
+        // 0020, ADR 0023, ADR 0025).
         let mut state = playing();
         state.left_paddle.buffs = vec![BuffKind::Freeze];
         state.left_paddle.frozen_ticks = 30;
@@ -3083,6 +3148,13 @@ mod tests {
                 y: 0.0,
             },
         });
+        // A floating magnet at the court's centre is court, not player state:
+        // the point clears it with the rest of the court.
+        state.magnets.push(Magnet {
+            pos: Vec2 { x: 16.0, y: 9.0 },
+            attracting: true,
+            ticks: 100,
+        });
         // A ball leaving the left edge scores the point for the right. Its y
         // sits well clear of the centred paddle, so it exits rather than
         // bouncing back into play.
@@ -3097,6 +3169,7 @@ mod tests {
             state.buff_pickups.is_empty(),
             "the point cleared the buff pickups"
         );
+        assert!(state.magnets.is_empty(), "the point cleared the magnets");
         assert!(
             state.fireballs.is_empty(),
             "the point cleared the fireballs"
@@ -3117,13 +3190,15 @@ mod tests {
     fn a_snapshot_without_buffs_parses_as_an_ordinary_match() {
         // The wire keeps old snapshots parseable: a state serialised before the
         // court's grown fields existed reads back with their defaults — empty
-        // inventories, no icicles or fireballs, no nitro, shields down — the
-        // client's reconcile keeps re-anchoring instead of silently dropping it.
+        // inventories, no icicles or fireballs or magnets, no nitro, shields
+        // down — the client's reconcile keeps re-anchoring instead of silently
+        // dropping it.
         let state = GameState::new();
         let mut value = serde_json::to_value(&state).expect("serialize");
         let root = value.as_object_mut().expect("an object");
         root.remove("icicles");
         root.remove("fireballs");
+        root.remove("magnets");
         root.remove("buff_pickups");
         root.remove("buff_spawn_ticks");
         root.remove("nitro_ticks");
@@ -3140,6 +3215,7 @@ mod tests {
         let back: GameState = serde_json::from_value(value).expect("deserialize");
         assert!(back.icicles.is_empty(), "no icicles by default");
         assert!(back.fireballs.is_empty(), "no fireballs by default");
+        assert!(back.magnets.is_empty(), "no magnets by default");
         assert!(back.buff_pickups.is_empty(), "no buff pickups by default");
         assert_eq!(
             back.buff_spawn_ticks, 0,
@@ -3339,6 +3415,28 @@ mod tests {
             "the shield turned the power-up aside"
         );
         assert!(state.left_paddle.effects.is_empty(), "no effect landed");
+    }
+
+    #[test]
+    fn a_shielded_magnet_catch_deploys_nothing() {
+        // The shield's scope includes the magnet power-ups: a shielded catch
+        // turns them aside and deploys no floating magnet (ADR 0025).
+        let mut state = playing();
+        state.left_paddle.shield_ticks = SHIELD_TICKS;
+        state.power_ups.push(PowerUp {
+            kind: PowerUpKind::MagnetRepel,
+            pos: Vec2 {
+                x: PADDLE_INSET,
+                y: state.left_paddle.y,
+            },
+            ticks: POWERUP_LIFETIME_TICKS,
+        });
+        tick(&mut state, Input::neutral(), Input::neutral());
+        assert!(
+            state.power_ups.is_empty(),
+            "the shield turned the magnet aside"
+        );
+        assert!(state.magnets.is_empty(), "no magnet was deployed");
     }
 
     #[test]

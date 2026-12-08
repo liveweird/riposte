@@ -1,6 +1,8 @@
 # ADR 0017 — Magnets — the paddle bends the rally
 
-- **Status:** Accepted
+- **Status:** Accepted (amended by [ADR 0025](0025-the-magnets-float.md): the
+  fields now float as court objects at the centre, no longer anchored to a
+  paddle)
 - **Date:** 2026-12-07
 - **Deciders:** sebastian + assistant
 

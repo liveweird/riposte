@@ -81,6 +81,22 @@ export type Fireball = {
   vel: Vec2;
 };
 
+export type Magnet = {
+  /**
+   * The magnet's position — the field radiates from here.
+   */
+  pos: Vec2;
+  /**
+   * Which field this is: `true` pulls the ball toward the magnet, `false`
+   * pushes it away.
+   */
+  attracting: boolean;
+  /**
+   * Ticks left before the field fades.
+   */
+  ticks: number;
+};
+
 export type Ball = {
   pos: Vec2;
   vel: Vec2;
@@ -271,6 +287,12 @@ export type GameState = {
    * `serde(default)` keeps pre-fireball snapshots parseable.
    */
   fireballs: Array<Fireball>;
+  /**
+   * The magnets floating in the middle of the court (ADR 0025): fields a
+   * caught magnet power-up deploys, bending every ball within their reach
+   * until they fade. `serde(default)` keeps pre-magnet snapshots parseable.
+   */
+  magnets: Array<Magnet>;
   /**
    * The usable buffs waiting on the court, to be caught and banked (ADR
    * 0020). `serde(default)` keeps pre-buff snapshots parseable.

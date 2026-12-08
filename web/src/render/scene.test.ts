@@ -329,34 +329,47 @@ describe("GameScene", () => {
     expect(scene.rightWall.visible).toBe(false);
   });
 
-  it("spreads the magnet field exactly while its paddle carries a magnet", () => {
+  it("places one floating magnet per deployed field, hiding its surplus", () => {
     const scene = new GameScene(ASPECT);
-    const attract = { kind: "magnet_attract" as const, ticks: 480 };
     scene.sync(matchState(), new Effects());
-    expect(scene.leftMagnet.visible).toBe(false);
-    expect(scene.rightMagnet.visible).toBe(false);
+    expect(scene.magnetFields).toHaveLength(0);
+    expect(scene.magnetOrbs).toHaveLength(0);
     scene.sync(
-      matchState({ left_paddle: { y: 9, height: PADDLE_HEIGHT, effects: [attract] } }),
+      matchState({
+        magnets: [{ pos: { x: 16, y: 9 }, attracting: true, ticks: 100 }],
+      }),
       new Effects(),
     );
-    expect(scene.leftMagnet.visible).toBe(true);
-    expect(scene.rightMagnet.visible).toBe(false);
+    expect(scene.magnetFields).toHaveLength(1);
+    expect(scene.magnetOrbs).toHaveLength(1);
+    expect(scene.magnetFields[0].visible).toBe(true);
+    expect(scene.magnetOrbs[0].visible).toBe(true);
+    // A later snapshot with no magnets hides the surplus, never drops it.
+    scene.sync(matchState(), new Effects());
+    expect(scene.magnetFields).toHaveLength(1);
+    expect(scene.magnetFields[0].visible).toBe(false);
+    expect(scene.magnetOrbs).toHaveLength(1);
+    expect(scene.magnetOrbs[0].visible).toBe(false);
   });
 
-  it("follows the paddle and colours the field by polarity", () => {
+  it("centres the field and orb on the magnet and colours them by polarity", () => {
     const scene = new GameScene(ASPECT);
-    const repel = { kind: "magnet_repel" as const, ticks: 480 };
     scene.sync(
-      matchState({ right_paddle: { y: 14, height: PADDLE_HEIGHT, effects: [repel] } }),
+      matchState({
+        magnets: [{ pos: { x: 20, y: 12 }, attracting: false, ticks: 100 }],
+      }),
       new Effects(),
     );
-    // The field centres on the paddle's plane and follows its height.
-    expect(scene.rightMagnet.position.x).toBeCloseTo(COURT_WIDTH - PADDLE_INSET - COURT_WIDTH / 2);
-    expect(scene.rightMagnet.position.y).toBeCloseTo(14 - COURT_HEIGHT / 2);
-    // The repel field is hot; the pull's is cool — the two read apart.
-    const material = scene.rightMagnet.material as THREE.MeshBasicMaterial;
-    expect(material.color.getHex()).toBe(0xee44ff);
-    expect(scene.leftMagnet.visible).toBe(false);
+    // The field and the orb centre on the magnet's position.
+    expect(scene.magnetFields[0].position.x).toBeCloseTo(20 - COURT_WIDTH / 2);
+    expect(scene.magnetFields[0].position.y).toBeCloseTo(12 - COURT_HEIGHT / 2);
+    expect(scene.magnetOrbs[0].position.x).toBeCloseTo(20 - COURT_WIDTH / 2);
+    expect(scene.magnetOrbs[0].position.y).toBeCloseTo(12 - COURT_HEIGHT / 2);
+    // The repel magnet is hot; the pull's is cool — the two read apart.
+    const fieldMaterial = scene.magnetFields[0].material as THREE.MeshBasicMaterial;
+    expect(fieldMaterial.color.getHex()).toBe(0xee44ff);
+    const orbMaterial = scene.magnetOrbs[0].material as THREE.MeshStandardMaterial;
+    expect(orbMaterial.color.getHex()).toBe(0xee44ff);
   });
 
   it("places one block per standing brick, scaled to the snapshot", () => {

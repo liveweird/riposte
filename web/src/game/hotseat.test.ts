@@ -60,6 +60,7 @@ const { calls, FakeGame, setFinished } = vi.hoisted(() => {
         spawn_rng: 1,
         icicles: [],
         fireballs: [],
+        magnets: [],
         buff_pickups: [],
         buff_spawn_ticks: 400,
         nitro_ticks: 0,
