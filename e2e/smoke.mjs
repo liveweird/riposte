@@ -113,7 +113,7 @@ const DEFAULT_CONFIG = {
   ball_speed: 16,
   speed_increment: 1,
   max_ball_speed: 40,
-  serve_delay_ticks: 45,
+  serve_delay_ticks: 96,
   spawn_min_ticks: 360,
   spawn_max_ticks: 540,
   max_power_ups: 2,

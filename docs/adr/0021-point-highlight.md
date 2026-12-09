@@ -1,6 +1,8 @@
 # ADR 0021 — The point highlight: the camera plays a move when a point is decided
 
-- **Status:** Accepted
+- **Status:** Accepted (superseded by [ADR 0027](0027-the-point-highlight-becomes-a-replay.md):
+  the highlight is no longer a set of choreographed camera moves — it became a
+  replay of the rally before the point)
 - **Date:** 2026-12-08
 - **Deciders:** sebastian + assistant
 

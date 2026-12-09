@@ -114,3 +114,4 @@ Current ADRs:
 - **0024** — The CPU wields the shelf: every tier spends the buffs it holds, each at its own moment — the front of the bank decides what, the moment decides when.
 - **0025** — The magnets leave the paddle: a caught magnet deploys a floating object at the court's centre, bending every ball within its reach until it fades — the fields sum and cancel, and the point clears them.
 - **0026** — The bricks wave in: the court starts with no wall; every so often a wave of one to three bricks ghosts in at random central spots, solidifies, and stands until the ball breaks it — the field is rebuilt by waves and eroded by the rally.
+- **0027** — The point highlight becomes a replay: when a point is decided the renderer replays the ~1.5 s of rally before it — a ghost ball traces the path of the ball that left while the camera follows — and the hold grows to fit it.

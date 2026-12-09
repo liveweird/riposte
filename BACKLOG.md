@@ -9,10 +9,6 @@ not struck through. The order below is the order the player set on
 
 ## The current chunk
 
-- [next] **Slice 4 / ADR 0027 — the point highlight becomes a replay.**
-  The camera's four choreographies give way to a ~1.5s real-time replay
-  of the rally before the point, played over an extended post-point
-  hold.
 - [next] **ADR 0028 — the reversed-controls debuff.** The kept comment
   from the original four: a debuff that reverses the controls.
 

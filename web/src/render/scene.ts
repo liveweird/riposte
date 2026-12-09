@@ -13,8 +13,8 @@ import {
   WALL_BEHIND,
 } from "../constants";
 import type { ActiveEffect, BuffKind, GameState, Paddle, PowerUpKind } from "../protocol";
-import type { CameraHighlight } from "./camera-highlight";
 import { type CloudPoint, type Effects, PARTICLE_MAX, TRAIL_MAX } from "./effects";
+import type { Replay } from "./replay";
 
 // Scene geometry and camera tuning (rendering-only choices; the sim treats the
 // court as two-dimensional and knows none of this).
@@ -40,6 +40,11 @@ const TRAIL_Z = BALL_HEIGHT;
 const PARTICLE_SIZE = 0.35;
 const PARTICLE_COLOR = 0xffffff;
 const PARTICLE_Z = 0.5;
+// The replay's ghost ball (ADR 0027): a cool, translucent echo of the ball
+// that left, distinct from the live ball so the playback reads as a replay.
+const REPLAY_GHOST_COLOR = 0x9fc4ff;
+const REPLAY_GHOST_EMISSIVE = 0x3a6fd8;
+const REPLAY_GHOST_OPACITY = 0.45;
 // Power-up rendering (ADR 0013): one colour per kind, so the court reads at a
 // glance — warm hues help, cold and sickly hues are the traps.
 const POWERUP_COLORS: Record<PowerUpKind, number> = {
@@ -252,6 +257,7 @@ export class GameScene {
   readonly particles: THREE.Points;
   #ballLight: THREE.PointLight;
   #ballGeometry: THREE.SphereGeometry;
+  readonly ghostBall: THREE.Mesh;
   #brickGeometry: THREE.BoxGeometry;
   #icicleGeometry: THREE.ConeGeometry;
   #fireballGeometry: THREE.SphereGeometry;
@@ -295,6 +301,24 @@ export class GameScene {
     // One ball mesh per ball on court; each owns its material so the toxic
     // tint never leaks between balls.
     this.#ballGeometry = new THREE.SphereGeometry(BALL_RADIUS, 24, 16);
+    // The replay's ghost ball (ADR 0027): one translucent sphere that traces
+    // the recorded path of the ball that left, so the moment plays back as an
+    // echo of the rally. It casts no shadow and wears its own translucent look,
+    // distinct from the live ball.
+    this.ghostBall = new THREE.Mesh(
+      this.#ballGeometry,
+      new THREE.MeshStandardMaterial({
+        color: REPLAY_GHOST_COLOR,
+        emissive: REPLAY_GHOST_EMISSIVE,
+        emissiveIntensity: 0.5,
+        roughness: 0.25,
+        transparent: true,
+        opacity: REPLAY_GHOST_OPACITY,
+      }),
+    );
+    this.ghostBall.visible = false;
+    this.ghostBall.castShadow = false;
+    this.scene.add(this.ghostBall);
     // A unit block each brick is scaled to: the snapshot carries the size, so
     // one geometry serves every brick (ADR 0018).
     this.#brickGeometry = new THREE.BoxGeometry(1, 1, 1);
@@ -332,8 +356,9 @@ export class GameScene {
   }
 
   /** Place the moving objects from a snapshot and the juice from the effects,
-   * and dress the camera with any point-highlight move that is playing. */
-  sync(state: GameState, effects: Effects, highlight: CameraHighlight | null = null): void {
+   * draw the replay's ghost ball, and dress the camera with any point replay
+   * that is playing. */
+  sync(state: GameState, effects: Effects, replay: Replay | null = null): void {
     const offsetX = COURT_WIDTH / 2;
     const offsetY = COURT_HEIGHT / 2;
     // The paddle's live height scales the mesh: the renderer draws exactly
@@ -362,16 +387,17 @@ export class GameScene {
     this.#syncBuffPickups(state, offsetX, offsetY);
     this.#syncWalls(state);
     this.#syncMagnets(state, offsetX, offsetY);
+    this.#syncGhost(replay, offsetX, offsetY);
 
     this.#fillCloud(this.trail, TRAIL_Z, effects.trail);
     this.#fillCloud(this.particles, PARTICLE_Z, effects.particles);
 
-    // The camera: its resting base, plus any point-highlight move that is
-    // playing, plus the screen shake. The highlight swivels the view (its
-    // look-at) and zooms (its FOV); the shake only slides the position, so the
-    // view slides rather than swivels while it plays. Both retire to the base,
-    // so the 1:1 ball tracking the rally needs is never given up.
-    const pose = highlight?.pose() ?? null;
+    // The camera: its resting base, plus any point replay that is playing,
+    // plus the screen shake. The replay swivels the view (its look-at) and
+    // zooms (its FOV); the shake only slides the position, so the view slides
+    // rather than swivels while it plays. Both retire to the base, so the 1:1
+    // ball tracking the rally needs is never given up.
+    const pose = replay?.pose() ?? null;
     const shake = effects.shake;
     const shakeX = shake > 0 ? (Math.random() * 2 - 1) * shake * SHAKE_AMPLITUDE : 0;
     const shakeY = shake > 0 ? (Math.random() * 2 - 1) * shake * SHAKE_AMPLITUDE : 0;
@@ -386,13 +412,26 @@ export class GameScene {
       this.camera.lookAt(pose.lx, pose.ly, pose.lz);
     } else {
       // Rest the FOV and the orientation back where the constructor left them,
-      // in case a highlight moved them.
+      // in case a replay moved them.
       if (this.camera.fov !== CAMERA_FOV) {
         this.camera.fov = CAMERA_FOV;
         this.camera.updateProjectionMatrix();
       }
       this.camera.quaternion.copy(this.#cameraBaseQuat);
     }
+  }
+
+  /** Place the replay's ghost ball where the playback is, or hide it when no
+   * replay is playing (ADR 0027). The ghost is the ball that left, traced back
+   * as an echo of the rally; the live ball sits at centre awaiting the serve. */
+  #syncGhost(replay: Replay | null, offsetX: number, offsetY: number): void {
+    const ghost = replay?.ghost() ?? null;
+    if (ghost === null) {
+      this.ghostBall.visible = false;
+      return;
+    }
+    this.ghostBall.visible = true;
+    this.ghostBall.position.set(ghost.x - offsetX, ghost.y - offsetY, BALL_HEIGHT);
   }
 
   /** Dress one paddle in the look its effects and freeze earn, from the pure

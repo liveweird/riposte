@@ -57,6 +57,10 @@ in the browser.
 > bricks ghosts in at random central spots, solidifies, and stands until the
 > ball breaks it
 > ([ADR 0026](docs/adr/0026-the-bricks-wave-in.md)).
+> The point highlight becomes a replay: when a point is decided the game
+> replays the ~1.5 s of rally before it — a ghost ball traces the path of the
+> ball that left while the camera follows
+> ([ADR 0027](docs/adr/0027-the-point-highlight-becomes-a-replay.md)).
 
 Two paddles, one ball, first to 11. Play online, hotseat, or against the CPU
 — on a 3D court that keeps growing.

@@ -34,9 +34,10 @@ pub const MAX_REBOUND_ANGLE: f64 = std::f64::consts::FRAC_PI_3;
 /// Points required to win the match.
 pub const WINNING_SCORE: u32 = 11;
 /// Ticks the ball waits at centre after a point before being served again
-/// (0.75 s at the tick rate): long enough for the conceding player to
-/// reposition, short enough to keep the rhythm.
-pub const SERVE_DELAY_TICKS: u32 = 45;
+/// (1.6 s at the tick rate): the window the point replay plays over (ADR
+/// 0027) — long enough for the replay to play out and for the conceding
+/// player to reposition, while keeping the rhythm.
+pub const SERVE_DELAY_TICKS: u32 = 96;
 
 /// Ticks between power-up spawn attempts, re-randomised each time (~6–9 s at
 /// the tick rate).

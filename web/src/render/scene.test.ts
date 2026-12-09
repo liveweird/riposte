@@ -9,14 +9,34 @@ import {
   PADDLE_HEIGHT,
   PADDLE_INSET,
 } from "../constants";
-import { CameraHighlight } from "./camera-highlight";
 import { Effects } from "./effects";
 import type { GameEvent } from "./events";
 import { matchState } from "./fixture";
+import { REPLAY_TICKS, Replay } from "./replay";
 import { GameScene, paddleLook, WALL_HEIGHT, WALL_THICKNESS } from "./scene";
 
 const ASPECT = 960 / 540;
-const point: GameEvent = { kind: "score", scorer: "right", at: { x: 0, y: 9 } };
+const point: Extract<GameEvent, { kind: "score" }> = {
+  kind: "score",
+  scorer: "right",
+  at: { x: 0, y: 9 },
+};
+
+/** A replay with a recorded rally and a fired playback: one ball crossing the
+ * court toward the edge it leaves, recorded over the full replay window. */
+function firedReplay(): Replay {
+  const replay = new Replay();
+  for (let i = 0; i < REPLAY_TICKS; i += 1) {
+    replay.record(
+      matchState({
+        tick: i,
+        balls: [{ pos: { x: 28 - i * 0.3, y: 9 }, vel: { x: -16, y: 0 }, toxic_ticks: 0, spin: 0 }],
+      }),
+    );
+  }
+  replay.fire(point);
+  return replay;
+}
 
 describe("paddleLook", () => {
   it("leaves a plain paddle plain", () => {
@@ -470,14 +490,12 @@ describe("GameScene", () => {
     expect(scene.camera.position.z).toBe(26);
   });
 
-  it("moves the camera off its base while a highlight plays", () => {
+  it("moves the camera off its base while a replay plays", () => {
     const scene = new GameScene(ASPECT);
-    const highlight = new CameraHighlight();
-    highlight.fire(point);
-    // Age it partway in, where every choreography — whatever the random pick —
-    // is off rest.
-    highlight.update(0.35);
-    scene.sync(matchState(), new Effects(), highlight);
+    const replay = firedReplay();
+    // Age it partway in, where the camera is leaning toward the ghost ball.
+    replay.update(0.5);
+    scene.sync(matchState(), new Effects(), replay);
     // Some part of the camera has left its resting pose.
     const moved =
       scene.camera.position.x !== 0 ||
@@ -487,19 +505,18 @@ describe("GameScene", () => {
     expect(moved).toBe(true);
   });
 
-  it("returns the camera to its base once the highlight has played out", () => {
+  it("returns the camera to its base once the replay has played out", () => {
     const scene = new GameScene(ASPECT);
     // The resting orientation, as the constructor left it.
     const restQuat = scene.camera.quaternion.clone();
 
-    const highlight = new CameraHighlight();
-    highlight.fire(point);
+    const replay = firedReplay();
     // Play one frame mid-move, so the camera leaves its base...
-    highlight.update(0.35);
-    scene.sync(matchState(), new Effects(), highlight);
+    replay.update(0.5);
+    scene.sync(matchState(), new Effects(), replay);
     // ...then play it out: the next frame rests the camera at its base.
-    highlight.update(10);
-    scene.sync(matchState(), new Effects(), highlight);
+    replay.update(10);
+    scene.sync(matchState(), new Effects(), replay);
 
     expect(scene.camera.position.x).toBe(0);
     expect(scene.camera.position.y).toBe(-6);
@@ -512,19 +529,37 @@ describe("GameScene", () => {
     expect(scene.camera.quaternion.w).toBeCloseTo(restQuat.w);
   });
 
-  it("composes a highlight with a shake in one frame", () => {
+  it("composes a replay with a shake in one frame", () => {
     const scene = new GameScene(ASPECT);
     const effects = new Effects();
     effects.fire(point); // shake = 1, amplitude 0.9
-    const highlight = new CameraHighlight();
-    highlight.fire(point);
-    highlight.update(0.35); // mid-move
-    scene.sync(matchState(), effects, highlight);
-    // The shake never touches z, so a z offset proves the highlight is in play
+    const replay = firedReplay();
+    replay.update(0.5); // mid-move
+    scene.sync(matchState(), effects, replay);
+    // The shake never touches z, so a z offset proves the replay is in play
     // alongside it; the camera stays finite and off its base.
     expect(Math.abs(scene.camera.position.z - 26)).toBeGreaterThan(0.9);
     expect(Number.isFinite(scene.camera.position.x)).toBe(true);
     expect(Number.isFinite(scene.camera.position.y)).toBe(true);
+  });
+
+  it("draws the ghost ball while a replay plays and hides it after", () => {
+    const scene = new GameScene(ASPECT);
+    const replay = firedReplay();
+    // With no replay, the ghost is hidden.
+    scene.sync(matchState(), new Effects(), null);
+    expect(scene.ghostBall.visible).toBe(false);
+    // Mid-replay, the ghost is on court, tracing the recorded path.
+    replay.update(0.5);
+    scene.sync(matchState(), new Effects(), replay);
+    expect(scene.ghostBall.visible).toBe(true);
+    expect(scene.ghostBall.position.x).toBeGreaterThan(-COURT_WIDTH / 2);
+    expect(scene.ghostBall.position.x).toBeLessThan(COURT_WIDTH / 2);
+    expect(Number.isFinite(scene.ghostBall.position.y)).toBe(true);
+    // Played out, the ghost hides again.
+    replay.update(10);
+    scene.sync(matchState(), new Effects(), replay);
+    expect(scene.ghostBall.visible).toBe(false);
   });
 
   it("fills the trail and particle clouds from the effects", () => {

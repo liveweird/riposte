@@ -1,8 +1,8 @@
 import * as THREE from "three";
 import type { GameState } from "../protocol";
-import { CameraHighlight } from "./camera-highlight";
 import { Effects } from "./effects";
 import { deriveEvents, type GameEvent } from "./events";
+import { Replay } from "./replay";
 import { GameScene } from "./scene";
 
 // The court is 32×18 — sixteen by nine — so the canvas keeps that aspect and
@@ -27,8 +27,9 @@ function fittedSize(): { width: number; height: number } {
  *
  * The derived events are also handed to `onEvents` (ADR 0010), so audio and
  * any future listener ride the one inference instead of diffing snapshots
- * themselves. A decided point also cues the camera: one highlight move plays
- * over the serve hold that follows, then the camera rests at its base.
+ * themselves. A decided point also cues the camera: the renderer replays the
+ * ~1.5 s of rally before the point over the serve hold that follows (ADR
+ * 0027), then the camera rests at its base.
  *
  * The surface sizes itself to the screen: {@link resize} takes the largest
  * court-aspect rectangle the viewport allows, so the game uses all the space
@@ -38,7 +39,7 @@ export class Renderer {
   #gl: THREE.WebGLRenderer;
   #scene: GameScene;
   #effects = new Effects();
-  #highlight = new CameraHighlight();
+  #replay = new Replay();
   #previous: GameState | null = null;
   #lastMs: number | null = null;
   #onEvents: ((events: GameEvent[]) => void) | null;
@@ -72,23 +73,27 @@ export class Renderer {
       for (const event of events) {
         this.#effects.fire(event);
         if (event.kind === "score") {
-          // A decided point is the camera's cue: play one highlight move over
-          // the serve hold that follows.
-          this.#highlight.fire(event);
+          // A decided point is the camera's cue: replay the rally before it
+          // over the serve hold that follows.
+          this.#replay.fire(event);
         }
       }
       this.#onEvents?.(events);
     }
     this.#previous = state;
+    // The replay keeps the frames the renderer sees, so the next point can be
+    // played back. The scoring frame is recorded after the fire above, so the
+    // replay's path is the rally itself, not the reset that followed it.
+    this.#replay.record(state);
     // Every ball lays its own trail: with several on court (ADR 0013) the
     // court's motion is the whole court's motion.
     for (const ball of state.balls) {
       this.#effects.trackBall(ball.pos.x, ball.pos.y);
     }
     this.#effects.update(dt);
-    this.#highlight.update(dt);
+    this.#replay.update(dt);
 
-    this.#scene.sync(state, this.#effects, this.#highlight);
+    this.#scene.sync(state, this.#effects, this.#replay);
     this.#gl.render(this.#scene.scene, this.#scene.camera);
   }
 }

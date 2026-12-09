@@ -1,6 +1,8 @@
 # ADR 0006 — Serve rules: a short delay after each point
 
-- **Status:** Accepted
+- **Status:** Accepted (amended by [ADR 0027](0027-the-point-highlight-becomes-a-replay.md):
+  the hold grew from 45 ticks ≈ 0.75 s to 96 ticks ≈ 1.6 s so the point replay
+  plays over it; the rule — a hold that only follows a point — is unchanged)
 - **Date:** 2026-12-06
 - **Deciders:** sebastian + assistant
 
