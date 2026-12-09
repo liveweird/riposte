@@ -14,7 +14,8 @@ export type PowerUpKind =
   | "wall"
   | "toxic_ball"
   | "magnet_attract"
-  | "magnet_repel";
+  | "magnet_repel"
+  | "controls_reversed";
 
 export type BuffKind = "freeze" | "rapid" | "shield" | "nitro" | "fireball";
 

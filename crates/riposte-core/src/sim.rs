@@ -255,7 +255,7 @@ impl PowerUpKind {
     pub fn positive(self) -> bool {
         !matches!(
             self,
-            Self::PaddleShorter | Self::PaddleSlower | Self::ToxicBall
+            Self::PaddleShorter | Self::PaddleSlower | Self::ToxicBall | Self::ControlsReversed
         )
     }
 
@@ -557,7 +557,17 @@ fn move_paddle(paddle: &mut Paddle, input: Input, dt: f64) -> f64 {
     if paddle.frozen_ticks > 0 {
         return 0.0;
     }
-    let direction = i8::from(input.up) - i8::from(input.down);
+    let mut direction = i8::from(input.up) - i8::from(input.down);
+    // A reversed paddle's controls are inverted (ADR 0028): up pulls down and
+    // down pulls up. The debuff is a property of the paddle, so it inverts
+    // whoever steers it — the player or the CPU alike.
+    if paddle
+        .effects
+        .iter()
+        .any(|effect| effect.kind == PowerUpKind::ControlsReversed)
+    {
+        direction = -direction;
+    }
     let half = paddle.height / 2.0;
     let next = (paddle.y + f64::from(direction) * live_speed(paddle) * dt)
         .clamp(half, COURT_HEIGHT - half);
@@ -1330,9 +1340,9 @@ fn spawn_power_up(state: &mut GameState) {
     });
 }
 
-/// Pick a kind uniformly from the ten.
+/// Pick a kind uniformly from the eleven.
 fn spawn_kind(seed: &mut u64) -> PowerUpKind {
-    const KINDS: [PowerUpKind; 10] = [
+    const KINDS: [PowerUpKind; 11] = [
         PowerUpKind::BallFaster,
         PowerUpKind::PaddleLonger,
         PowerUpKind::PaddleShorter,
@@ -1343,8 +1353,9 @@ fn spawn_kind(seed: &mut u64) -> PowerUpKind {
         PowerUpKind::ToxicBall,
         PowerUpKind::MagnetAttract,
         PowerUpKind::MagnetRepel,
+        PowerUpKind::ControlsReversed,
     ];
-    KINDS[rng_range(seed, 0, 9) as usize]
+    KINDS[rng_range(seed, 0, 10) as usize]
 }
 
 /// Pick a spawn position in the middle band, retrying to keep it at least
@@ -1675,6 +1686,55 @@ mod tests {
         }
         let top = COURT_HEIGHT - PADDLE_HEIGHT / 2.0;
         assert!((state.left_paddle.y - top).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_reversed_paddle_moves_against_its_input() {
+        // The debuff inverts the controls (ADR 0028): with the effect running,
+        // up pulls the paddle down and down pulls it up.
+        let mut state = playing();
+        apply_effect_ticks(
+            &mut state.left_paddle,
+            PowerUpKind::ControlsReversed,
+            EFFECT_TICKS,
+        );
+        let before = state.left_paddle.y;
+        tick(
+            &mut state,
+            Input {
+                up: true,
+                down: false,
+                action: false,
+            },
+            Input::neutral(),
+        );
+        assert!(
+            state.left_paddle.y < before,
+            "reversed, up pulls the paddle down"
+        );
+    }
+
+    #[test]
+    fn the_reversal_wears_off_with_the_effect() {
+        // The debuff lasts exactly its duration: once the window runs out the
+        // controls return to normal, no longer inverted.
+        let mut state = playing();
+        apply_effect_ticks(&mut state.left_paddle, PowerUpKind::ControlsReversed, 2);
+        tick(&mut state, Input::neutral(), Input::neutral()); // ages to 1, still reversed
+        let before = state.left_paddle.y;
+        tick(
+            &mut state,
+            Input {
+                up: true,
+                down: false,
+                action: false,
+            },
+            Input::neutral(),
+        ); // the window runs out this tick
+        assert!(
+            state.left_paddle.y > before,
+            "the reversal has worn off, so up moves up again"
+        );
     }
 
     #[test]
@@ -3559,6 +3619,37 @@ mod tests {
         assert!(
             seen.iter().all(|&drawn| drawn),
             "the draw reaches all five buffs"
+        );
+    }
+
+    #[test]
+    fn the_power_up_draw_reaches_every_kind() {
+        // The spawn draw is uniform over the shelf: run it enough times that
+        // every power-up comes up, so a biased or unreachable kind would fail.
+        // An off-by-one in the range would silently drop a kind with every
+        // other gate green — this is the one that proves the draw reaches the
+        // shelf's whole breadth, the debuff of ADR 0028 included.
+        let mut seed = 1u64;
+        let mut seen = [false; 11];
+        for _ in 0..1100 {
+            let index = match spawn_kind(&mut seed) {
+                PowerUpKind::BallFaster => 0,
+                PowerUpKind::PaddleLonger => 1,
+                PowerUpKind::PaddleShorter => 2,
+                PowerUpKind::PaddleFaster => 3,
+                PowerUpKind::PaddleSlower => 4,
+                PowerUpKind::ExtraBall => 5,
+                PowerUpKind::Wall => 6,
+                PowerUpKind::ToxicBall => 7,
+                PowerUpKind::MagnetAttract => 8,
+                PowerUpKind::MagnetRepel => 9,
+                PowerUpKind::ControlsReversed => 10,
+            };
+            seen[index] = true;
+        }
+        assert!(
+            seen.iter().all(|&drawn| drawn),
+            "the draw reaches all eleven power-ups"
         );
     }
 

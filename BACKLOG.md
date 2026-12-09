@@ -7,11 +7,6 @@ yet, `[parked]` and `[blocked]` are on hold. Done items are removed,
 not struck through. The order below is the order the player set on
 2026-12-09.
 
-## The current chunk
-
-- [next] **ADR 0028 — the reversed-controls debuff.** The kept comment
-  from the original four: a debuff that reverses the controls.
-
 ## Deferred follow-ups
 
 - [todo] **Magnet placement**

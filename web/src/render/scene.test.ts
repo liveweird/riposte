@@ -73,6 +73,30 @@ describe("paddleLook", () => {
     }
   });
 
+  it("pulses a reversed paddle: the debuff owns the glow, over the charge", () => {
+    const effect = { kind: "controls_reversed" as const, ticks: 100 };
+    const at = paddleLook([effect], 0);
+    const later = paddleLook([effect], 30);
+    expect(at.emissive).toBe(0xff4499);
+    expect(at.emissiveIntensity).not.toBe(later.emissiveIntensity);
+    // The pulse stays within its band.
+    for (let tick = 0; tick < 60; tick += 1) {
+      const intensity = paddleLook([effect], tick).emissiveIntensity;
+      expect(intensity).toBeGreaterThanOrEqual(0.4);
+      expect(intensity).toBeLessThanOrEqual(0.9);
+    }
+    // The debuff is the loudest signal: with the charge running too, it owns
+    // the glow rather than the charge's hot orange.
+    const both = paddleLook(
+      [
+        { kind: "paddle_faster" as const, ticks: 100 },
+        { kind: "controls_reversed" as const, ticks: 100 },
+      ],
+      0,
+    );
+    expect(both.emissive).toBe(0xff4499);
+  });
+
   it("tints the paddle with the gem hues of its other effects", () => {
     const look = paddleLook([{ kind: "paddle_longer", ticks: 100 }], 0);
     // The gem hue of paddle_longer is green; the tint leans that way.

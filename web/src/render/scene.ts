@@ -60,6 +60,9 @@ const POWERUP_COLORS: Record<PowerUpKind, number> = {
   // two read apart at a glance — and the paddle's field wears the same hue.
   magnet_attract: 0x4488ff,
   magnet_repel: 0xee44ff,
+  // The reversed-controls debuff (ADR 0028): a jarring rose, the loudest of
+  // the traps, so the drop that inverts your controls reads at a glance.
+  controls_reversed: 0xff4499,
 };
 const POWERUP_EMISSIVE_INTENSITY = 0.7;
 // The paddle's resting look (ADR 0013): the paddle wears its effects — a
@@ -75,6 +78,12 @@ const CHARGE_PULSE_RATE = 0.22;
 const CHARGE_MIN = 0.5;
 const CHARGE_SPAN = 0.5;
 const GLOW_INTENSITY = 0.45;
+// The reversed-controls debuff (ADR 0028): the paddle pulses with its gem hue
+// — the debuff is the loudest trouble a paddle can be in, because missing it
+// is fatal.
+const REVERSED_PULSE_RATE = 0.3;
+const REVERSED_MIN = 0.4;
+const REVERSED_SPAN = 0.5;
 // The toxic ball's cursed look: sickly green, unmistakable at a glance — and
 // it drips poison: a few drops fall from it as it travels, fading as they go.
 const TOXIC_COLOR = 0x77ff33;
@@ -216,6 +225,15 @@ export function paddleLook(
     emissive = CHARGE_COLOR;
     const pulse = 0.5 + 0.5 * Math.sin(tick * CHARGE_PULSE_RATE);
     emissiveIntensity = CHARGE_MIN + CHARGE_SPAN * pulse;
+  }
+  const reversed = effects.some((effect) => effect.kind === "controls_reversed");
+  if (reversed) {
+    // The debuff is the loudest signal of all: reversed controls are fatal to
+    // miss, so it owns the glow — pulsing with its gem hue, over the charge,
+    // until the effect runs out.
+    emissive = POWERUP_COLORS.controls_reversed;
+    const pulse = 0.5 + 0.5 * Math.sin(tick * REVERSED_PULSE_RATE);
+    emissiveIntensity = REVERSED_MIN + REVERSED_SPAN * pulse;
   }
   return { color, emissive, emissiveIntensity, opacity };
 }

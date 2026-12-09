@@ -61,6 +61,10 @@ in the browser.
 > replays the ~1.5 s of rally before it — a ghost ball traces the path of the
 > ball that left while the camera follows
 > ([ADR 0027](docs/adr/0027-the-point-highlight-becomes-a-replay.md)).
+> The controls reverse: a caught debuff inverts the paddle — up pulls down,
+> down pulls up — for the effect window, and the paddle pulses its jarring rose
+> so the trouble reads at a glance
+> ([ADR 0028](docs/adr/0028-the-controls-reverse.md)).
 
 Two paddles, one ball, first to 11. Play online, hotseat, or against the CPU
 — on a 3D court that keeps growing.

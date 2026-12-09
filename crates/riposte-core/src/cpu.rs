@@ -714,6 +714,35 @@ mod tests {
     }
 
     #[test]
+    fn the_cpu_slides_away_from_the_reversal_trap() {
+        let mut state = playing();
+        // The reversal is a trap too (ADR 0028): the CPU's power-up sense reads
+        // it as harmful, so it slides clear rather than catching its own
+        // inversion — the same dodge the slower-paddle trap earns.
+        state.balls[0].pos = Vec2 { x: 16.0, y: 9.0 };
+        state.balls[0].vel = Vec2 { x: -16.0, y: 0.0 };
+        state.power_ups.push(PowerUp {
+            kind: PowerUpKind::ControlsReversed,
+            pos: Vec2 { x: 29.0, y: 9.0 },
+            ticks: POWERUP_LIFETIME_TICKS,
+        });
+        state.right_paddle.y = 9.0;
+        let mut cpu = Cpu::new(Difficulty::Medium, 42);
+        for _ in 0..45 {
+            let input = cpu.input(&state);
+            tick(&mut state, Input::neutral(), input);
+        }
+        assert!(
+            state.power_ups.is_empty(),
+            "the reversal was wasted, not caught"
+        );
+        assert!(
+            state.right_paddle.effects.is_empty(),
+            "the CPU slid clear of its own inversion"
+        );
+    }
+
+    #[test]
     fn the_hunting_tier_weighs_a_drop_against_the_ball() {
         // A ball approaches with its intercept low (5); a beneficial drop docks
         // sooner, high (15). The hunting tier weighs the drop over the ball and

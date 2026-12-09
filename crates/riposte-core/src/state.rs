@@ -131,6 +131,9 @@ pub enum PowerUpKind {
     /// A field pushes the ball away from a floating magnet. Springs off a
     /// paddle; positive.
     MagnetRepel,
+    /// The paddle's controls are reversed: up pulls down, down pulls up.
+    /// Springs off a paddle; negative.
+    ControlsReversed,
 }
 
 /// A power-up waiting on the court.
