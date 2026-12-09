@@ -65,6 +65,11 @@ in the browser.
 > down pulls up — for the effect window, and the paddle pulses its jarring rose
 > so the trouble reads at a glance
 > ([ADR 0028](docs/adr/0028-the-controls-reverse.md)).
+> The tuning rides with the rules: the magnets' reach and force and the
+> bricks' cadence, cap, and ghost window become match-config knobs — the
+> settings panel tunes them, and a config that names none folds to the
+> standing game
+> ([ADR 0029](docs/adr/0029-the-tuning-rides-with-the-rules.md)).
 
 Two paddles, one ball, first to 11. Play online, hotseat, or against the CPU
 — on a 3D court that keeps growing.

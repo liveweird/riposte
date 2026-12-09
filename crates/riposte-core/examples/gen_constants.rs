@@ -5,8 +5,9 @@
 //! `make contract`; CI fails if regenerating them changes the file.
 
 use riposte_core::sim::{
-    BALL_RADIUS, BALL_SPEED, COURT_HEIGHT, COURT_WIDTH, EFFECT_TICKS, MAGNET_RANGE, MAX_BALL_SPEED,
-    MAX_POWER_UPS, PADDLE_HEIGHT, PADDLE_INSET, PADDLE_POWERUP_DRIFT_SPEED, POWERUP_LIFETIME_TICKS,
+    BALL_RADIUS, BALL_SPEED, BRICK_CAP, BRICK_GHOST_TICKS, BRICK_WAVE_TICKS, COURT_HEIGHT,
+    COURT_WIDTH, EFFECT_TICKS, MAGNET_FORCE, MAGNET_RANGE, MAX_BALL_SPEED, MAX_POWER_UPS,
+    PADDLE_HEIGHT, PADDLE_INSET, PADDLE_POWERUP_DRIFT_SPEED, POWERUP_LIFETIME_TICKS,
     POWERUP_RADIUS, SERVE_DELAY_TICKS, SPAWN_MAX_TICKS, SPAWN_MIN_TICKS, SPEED_INCREMENT,
     SPIN_STRENGTH_DEFAULT, TICK_RATE, TOXIC_LIFETIME_TICKS, WALL_BEHIND, WINNING_SCORE,
 };
@@ -30,9 +31,14 @@ fn main() {
         ("BALL_SPEED", BALL_SPEED.to_string()),
         ("POWERUP_RADIUS", POWERUP_RADIUS.to_string()),
         ("WALL_BEHIND", WALL_BEHIND.to_string()),
-        // The magnet's reach: the renderer draws the field at this radius,
-        // so it travels with the other court constants (ADR 0017).
+        // The magnet's reach: the renderer builds the field disc at this
+        // radius and scales it to the config's reach, so it travels with the
+        // other court constants (ADR 0017, ADR 0029).
         ("MAGNET_RANGE", MAGNET_RANGE.to_string()),
+        // The magnet's force, a match-config knob (ADR 0025, ADR 0029): the
+        // client's Settings panel derives its default from this, never from a
+        // hand-kept mirror.
+        ("MAGNET_FORCE", MAGNET_FORCE.to_string()),
         ("MAX_BALL_SPEED", MAX_BALL_SPEED.to_string()),
         (
             "PADDLE_POWERUP_DRIFT_SPEED",
@@ -52,6 +58,12 @@ fn main() {
         // The base feel of the spin knob (ADR 0019): the client's Settings
         // panel derives its default from this, never from a hand-kept mirror.
         ("SPIN_STRENGTH_DEFAULT", SPIN_STRENGTH_DEFAULT.to_string()),
+        // The bricks' standing tuning, match-config knobs (ADR 0026,
+        // ADR 0029): the client's Settings panel derives its defaults from
+        // these, never from hand-kept mirrors.
+        ("BRICK_WAVE_TICKS", BRICK_WAVE_TICKS.to_string()),
+        ("BRICK_CAP", BRICK_CAP.to_string()),
+        ("BRICK_GHOST_TICKS", BRICK_GHOST_TICKS.to_string()),
     ] {
         out.push_str(&format!("export const {name} = {value};\n"));
     }

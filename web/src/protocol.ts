@@ -228,6 +228,33 @@ export type MatchConfig = {
    * config that names no spin to the base feel.
    */
   spin_strength: number;
+  /**
+   * How far a magnet's field reaches, in court units (ADR 0025). `serde
+   * (default)` keeps pre-magnet configs parseable, folding a config that
+   * names no reach to the court's standing range.
+   */
+  magnet_range: number;
+  /**
+   * How hard a magnet's field bends the ball, in court units per second
+   * (ADR 0025). `serde(default)` keeps pre-magnet configs parseable.
+   */
+  magnet_force: number;
+  /**
+   * Ticks between brick waves (ADR 0026). `serde(default)` keeps pre-brick
+   * configs parseable, folding a config that names no cadence to the
+   * standing one.
+   */
+  brick_wave_ticks: number;
+  /**
+   * The most bricks standing at once (ADR 0026). `serde(default)` keeps
+   * pre-brick configs parseable.
+   */
+  brick_cap: number;
+  /**
+   * Ticks a brick ghosts before it solidifies (ADR 0026). `serde(default)`
+   * keeps pre-brick configs parseable.
+   */
+  brick_ghost_ticks: number;
 };
 
 export type MatchStatus = "Waiting" | "Playing" | "Finished";

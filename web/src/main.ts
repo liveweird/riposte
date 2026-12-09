@@ -93,6 +93,11 @@ function readPanel(): Settings {
     effect_seconds: Number(control<HTMLInputElement>("#set-effect-seconds").value),
     max_power_ups: Number(control<HTMLInputElement>("#set-max-power-ups").value),
     spin_strength: Number(control<HTMLInputElement>("#set-spin-strength").value),
+    magnet_range: Number(control<HTMLInputElement>("#set-magnet-range").value),
+    magnet_force: Number(control<HTMLInputElement>("#set-magnet-force").value),
+    brick_wave_ticks: Number(control<HTMLInputElement>("#set-brick-wave-ticks").value),
+    brick_cap: Number(control<HTMLInputElement>("#set-brick-cap").value),
+    brick_ghost_ticks: Number(control<HTMLInputElement>("#set-brick-ghost-ticks").value),
   };
 }
 
@@ -105,6 +110,11 @@ function writePanel(settings: Settings): void {
   control<HTMLInputElement>("#set-effect-seconds").value = String(settings.effect_seconds);
   control<HTMLInputElement>("#set-max-power-ups").value = String(settings.max_power_ups);
   control<HTMLInputElement>("#set-spin-strength").value = String(settings.spin_strength);
+  control<HTMLInputElement>("#set-magnet-range").value = String(settings.magnet_range);
+  control<HTMLInputElement>("#set-magnet-force").value = String(settings.magnet_force);
+  control<HTMLInputElement>("#set-brick-wave-ticks").value = String(settings.brick_wave_ticks);
+  control<HTMLInputElement>("#set-brick-cap").value = String(settings.brick_cap);
+  control<HTMLInputElement>("#set-brick-ghost-ticks").value = String(settings.brick_ghost_ticks);
   updateOutputs();
 }
 
@@ -118,6 +128,10 @@ function updateOutputs(): void {
     `${control<HTMLInputElement>("#set-effect-seconds").value} s`;
   control<HTMLOutputElement>("#out-spin-strength").textContent =
     `×${control<HTMLInputElement>("#set-spin-strength").value}`;
+  control<HTMLOutputElement>("#out-magnet-range").textContent =
+    `${control<HTMLInputElement>("#set-magnet-range").value} u`;
+  control<HTMLOutputElement>("#out-magnet-force").textContent =
+    `${control<HTMLInputElement>("#set-magnet-force").value} u/s`;
 }
 
 writePanel(settings);

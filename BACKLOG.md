@@ -9,11 +9,6 @@ not struck through. The order below is the order the player set on
 
 ## Deferred follow-ups
 
-- [todo] **Tuning knobs → match config**
-  ([ADR 0026](docs/adr/0026-the-bricks-wave-in.md),
-  [ADR 0025](docs/adr/0025-the-magnets-float.md)). Magnet range and
-  force, and the brick wave cadence, cap, and ghost window, are constants
-  today; promote them to the match config so they are tunable per match.
 - [todo] **CPU models the field & bricks**
   ([ADR 0024](docs/adr/0024-the-cpu-wields-the-shelf.md),
   [ADR 0026](docs/adr/0026-the-bricks-wave-in.md)). The CPU's intercept

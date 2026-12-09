@@ -105,9 +105,9 @@ const POWERUP_WALL_THICKNESS = 0.3;
 const POWERUP_WALL_COLOR = 0x8fb7dd;
 // The magnet (ADR 0017, ADR 0025): a floating object at the court's centre,
 // deployed when a paddle catches a magnet power-up. The object is a glowing
-// orb; its field is a translucent disc of MAGNET_RANGE around it, pulsing
-// gently so the field reads as alive — the force itself is invisible, so the
-// reach is what the player sees.
+// orb; its field is a translucent disc around it, scaled to the config's reach
+// and pulsing gently so the field reads as alive — the force itself is
+// invisible, so the reach is what the player sees (ADR 0029).
 const MAGNET_ORB_RADIUS = 0.35;
 const MAGNET_OPACITY_MIN = 0.1;
 const MAGNET_OPACITY_SPAN = 0.12;
@@ -743,9 +743,9 @@ export class GameScene {
   }
 
   /** Place one floating magnet per deployed field (ADR 0025): the object
-   * itself — a glowing orb — and the translucent field of MAGNET_RANGE around
-   * it, coloured by polarity and pulsing with the tick. The pools grow on
-   * demand and hide their surplus, as every other pool does. */
+   * itself — a glowing orb — and the translucent field around it, scaled to
+   * the config's reach, coloured by polarity and pulsing with the tick. The
+   * pools grow on demand and hide their surplus, as every other pool does. */
   #syncMagnets(state: GameState, offsetX: number, offsetY: number): void {
     while (this.magnetFields.length < state.magnets.length) {
       const field = this.#magnetField();
@@ -769,6 +769,9 @@ export class GameScene {
       const field = this.magnetFields[i];
       field.visible = true;
       field.position.set(magnet.pos.x - offsetX, magnet.pos.y - offsetY, PADDLE_DEPTH / 2);
+      // The disc is built at the standing reach; the config's reach scales it,
+      // so the drawn field is exactly the field the sim bends within (ADR 0029).
+      field.scale.setScalar(state.config.magnet_range / MAGNET_RANGE);
       const material = field.material as THREE.MeshBasicMaterial;
       material.color.setHex(hue);
       const pulse = 0.5 + 0.5 * Math.sin(state.tick * MAGNET_PULSE_RATE);

@@ -127,6 +127,14 @@ fn with_config_plays_the_match_by_the_clients_rules() {
     let game = Game::with_config(&config.to_string(), 7).expect("a valid config");
     let value = parse(&game.state_json());
     assert_eq!(value["config"]["winning_score"], 3);
+    // The config names none of the magnets' and bricks' knobs, so the wire
+    // defaults fold them to the standing tuning (ADR 0029): the fold is
+    // asserted, not just assumed to parse.
+    assert_eq!(value["config"]["magnet_range"].as_f64(), Some(6.0));
+    assert_eq!(value["config"]["magnet_force"].as_f64(), Some(15.0));
+    assert_eq!(value["config"]["brick_wave_ticks"], 240);
+    assert_eq!(value["config"]["brick_cap"], 12);
+    assert_eq!(value["config"]["brick_ghost_ticks"], 36);
     assert!(
         Game::with_config("not json", 7).is_err(),
         "a malformed config is an error"

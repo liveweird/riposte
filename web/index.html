@@ -260,6 +260,26 @@
           Power-ups on court
           <input id="set-max-power-ups" type="number" min="1" max="8" step="1" value="2" />
         </label>
+        <label>
+          Magnet reach <output id="out-magnet-range"></output>
+          <input id="set-magnet-range" type="range" min="0" max="32" step="0.5" value="6" />
+        </label>
+        <label>
+          Magnet force <output id="out-magnet-force"></output>
+          <input id="set-magnet-force" type="range" min="0" max="100" step="1" value="15" />
+        </label>
+        <label class="row">
+          Brick wave (ticks)
+          <input id="set-brick-wave-ticks" type="number" min="1" max="3600" step="30" value="240" />
+        </label>
+        <label class="row">
+          Brick cap
+          <input id="set-brick-cap" type="number" min="0" max="32" step="1" value="12" />
+        </label>
+        <label class="row">
+          Brick ghost (ticks)
+          <input id="set-brick-ghost-ticks" type="number" min="0" max="600" step="6" value="36" />
+        </label>
       </div>
       <div id="online" hidden>
         <div id="online-ask">

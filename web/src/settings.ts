@@ -1,6 +1,11 @@
 import {
   BALL_SPEED,
+  BRICK_CAP,
+  BRICK_GHOST_TICKS,
+  BRICK_WAVE_TICKS,
   EFFECT_TICKS,
+  MAGNET_FORCE,
+  MAGNET_RANGE,
   MAX_BALL_SPEED,
   MAX_POWER_UPS,
   POWERUP_LIFETIME_TICKS,
@@ -43,6 +48,16 @@ export interface Settings {
   max_power_ups: number;
   /** How hard a moving paddle spins the ball (ADR 0019). */
   spin_strength: number;
+  /** How far a magnet's field reaches, in court units (ADR 0025). */
+  magnet_range: number;
+  /** How hard a magnet's field bends the ball (ADR 0025). */
+  magnet_force: number;
+  /** Ticks between brick waves (ADR 0026). */
+  brick_wave_ticks: number;
+  /** The most bricks standing at once (ADR 0026). */
+  brick_cap: number;
+  /** Ticks a brick ghosts before it solidifies (ADR 0026). */
+  brick_ghost_ticks: number;
 }
 
 /** The defaults: the rules the game has always played with, straight from
@@ -55,6 +70,11 @@ export const DEFAULT_SETTINGS: Settings = {
   effect_seconds: EFFECT_TICKS / TICK_RATE,
   max_power_ups: MAX_POWER_UPS,
   spin_strength: SPIN_STRENGTH_DEFAULT,
+  magnet_range: MAGNET_RANGE,
+  magnet_force: MAGNET_FORCE,
+  brick_wave_ticks: BRICK_WAVE_TICKS,
+  brick_cap: BRICK_CAP,
+  brick_ghost_ticks: BRICK_GHOST_TICKS,
 };
 
 /** The localStorage key holding the settings. */
@@ -82,6 +102,11 @@ export function toConfig(settings: Settings): MatchConfig {
     effect_ticks: Math.max(1, Math.round(settings.effect_seconds * TICK_RATE)),
     toxic_lifetime_ticks: TOXIC_LIFETIME_TICKS,
     spin_strength: clamp(settings.spin_strength, 0, 2),
+    magnet_range: clamp(settings.magnet_range, 0, 32),
+    magnet_force: clamp(settings.magnet_force, 0, 100),
+    brick_wave_ticks: clampInteger(settings.brick_wave_ticks, 1, 3600),
+    brick_cap: clampInteger(settings.brick_cap, 0, 32),
+    brick_ghost_ticks: clampInteger(settings.brick_ghost_ticks, 0, 600),
   };
 }
 

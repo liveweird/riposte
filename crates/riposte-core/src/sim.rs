@@ -102,7 +102,7 @@ const CATCH_EPSILON: f64 = 0.001;
 /// second squared: the velocity change per tick is this divided by the tick
 /// rate, enough to bend a rally visibly without teleporting the ball (ADR
 /// 0017, ADR 0025).
-const MAGNET_FORCE: f64 = 15.0;
+pub const MAGNET_FORCE: f64 = 15.0;
 /// The default of the spin-strength knob (ADR 0019): the base feel. A
 /// multiplier on the spin a moving paddle imparts at contact — `0` is no
 /// curl, `1` the base feel, above it more. It travels with the generated
@@ -169,9 +169,9 @@ const BRICK_HEIGHT: f64 = 1.5;
 /// positions, and a wave never raises the standing count past `BRICK_CAP`. A
 /// spawned brick ghosts for `BRICK_GHOST_TICKS` — transparent, the ball passes
 /// straight through — before it solidifies and begins to bounce and break.
-const BRICK_WAVE_TICKS: u32 = 240;
-const BRICK_GHOST_TICKS: u32 = 36;
-const BRICK_CAP: usize = 12;
+pub const BRICK_WAVE_TICKS: u32 = 240;
+pub const BRICK_GHOST_TICKS: u32 = 36;
+pub const BRICK_CAP: usize = 12;
 /// The serve corridor a wave keeps clear, in court units above and below the
 /// centre line (ADR 0018, ADR 0026): the serve, fired from the centre, passes
 /// straight through the open band.
@@ -202,6 +202,11 @@ impl Default for MatchConfig {
             effect_ticks: EFFECT_TICKS,
             toxic_lifetime_ticks: TOXIC_LIFETIME_TICKS,
             spin_strength: SPIN_STRENGTH_DEFAULT,
+            magnet_range: MAGNET_RANGE,
+            magnet_force: MAGNET_FORCE,
+            brick_wave_ticks: BRICK_WAVE_TICKS,
+            brick_cap: BRICK_CAP as u32,
+            brick_ghost_ticks: BRICK_GHOST_TICKS,
         }
     }
 }
@@ -226,6 +231,11 @@ impl MatchConfig {
         let effect_ticks = self.effect_ticks.clamp(1, 100_000);
         let toxic_lifetime_ticks = self.toxic_lifetime_ticks.clamp(1, 100_000);
         let spin_strength = self.spin_strength.clamp(0.0, 2.0);
+        let magnet_range = self.magnet_range.clamp(0.0, 32.0);
+        let magnet_force = self.magnet_force.clamp(0.0, 100.0);
+        let brick_wave_ticks = self.brick_wave_ticks.clamp(1, 3600);
+        let brick_cap = self.brick_cap.clamp(0, 32);
+        let brick_ghost_ticks = self.brick_ghost_ticks.clamp(0, 600);
         Self {
             winning_score,
             ball_speed,
@@ -239,6 +249,11 @@ impl MatchConfig {
             effect_ticks,
             toxic_lifetime_ticks,
             spin_strength,
+            magnet_range,
+            magnet_force,
+            brick_wave_ticks,
+            brick_cap,
+            brick_ghost_ticks,
         }
     }
 }
@@ -319,7 +334,7 @@ impl GameState {
                 spin: 0.0,
             }],
             bricks: Vec::new(),
-            brick_wave_ticks: BRICK_WAVE_TICKS,
+            brick_wave_ticks: config.brick_wave_ticks,
             left_paddle: centred_paddle(),
             right_paddle: centred_paddle(),
             score: Score { left: 0, right: 0 },
@@ -394,6 +409,7 @@ fn step_bricks(state: &mut GameState) {
         balls,
         brick_wave_ticks,
         spawn_rng,
+        config,
         ..
     } = state;
     // Age the ghosts: a ghosting brick solidifies when its window runs out.
@@ -405,9 +421,9 @@ fn step_bricks(state: &mut GameState) {
     if *brick_wave_ticks > 0 {
         return;
     }
-    *brick_wave_ticks = BRICK_WAVE_TICKS;
+    *brick_wave_ticks = config.brick_wave_ticks;
     // A wave never raises the standing count past the cap.
-    let room = BRICK_CAP.saturating_sub(bricks.len());
+    let room = (config.brick_cap as usize).saturating_sub(bricks.len());
     if room == 0 {
         return;
     }
@@ -419,7 +435,7 @@ fn step_bricks(state: &mut GameState) {
             pos,
             width: BRICK_WIDTH,
             height: BRICK_HEIGHT,
-            ghost_ticks: BRICK_GHOST_TICKS,
+            ghost_ticks: config.brick_ghost_ticks,
         });
     }
 }
@@ -720,7 +736,7 @@ fn step_magnets(state: &mut GameState) {
     // Bend every ball within a living magnet's reach. Each field pulls or
     // pushes along the line between ball and object, and the fields sum — an
     // attract and a repel of equal strength cancel.
-    let kick = MAGNET_FORCE / f64::from(TICK_RATE);
+    let kick = config.magnet_force / f64::from(TICK_RATE);
     for ball in balls.iter_mut() {
         let mut vx = 0.0;
         let mut vy = 0.0;
@@ -728,7 +744,7 @@ fn step_magnets(state: &mut GameState) {
             let dx = magnet.pos.x - ball.pos.x;
             let dy = magnet.pos.y - ball.pos.y;
             let dist = dx.hypot(dy);
-            if dist == 0.0 || dist > MAGNET_RANGE {
+            if dist == 0.0 || dist > config.magnet_range {
                 continue;
             }
             let sign = if magnet.attracting { 1.0 } else { -1.0 };
@@ -2639,6 +2655,11 @@ mod tests {
         assert_eq!(config.effect_ticks, EFFECT_TICKS);
         assert_eq!(config.toxic_lifetime_ticks, TOXIC_LIFETIME_TICKS);
         assert_eq!(config.spin_strength, SPIN_STRENGTH_DEFAULT);
+        assert_eq!(config.magnet_range, MAGNET_RANGE);
+        assert_eq!(config.magnet_force, MAGNET_FORCE);
+        assert_eq!(config.brick_wave_ticks, BRICK_WAVE_TICKS);
+        assert_eq!(config.brick_cap, BRICK_CAP as u32);
+        assert_eq!(config.brick_ghost_ticks, BRICK_GHOST_TICKS);
     }
 
     #[test]
@@ -2687,6 +2708,69 @@ mod tests {
     }
 
     #[test]
+    fn the_configured_magnet_and_brick_knobs_reach_the_tick() {
+        // Each knob below is driven away from its constant and observed: a
+        // regression that reverted the sim to reading the constants would
+        // fail one of these, not fold silently into the defaults (ADR 0029).
+
+        // Zero force bends nothing: the pull is there, the kick is not.
+        let mut state = playing();
+        state.config = MatchConfig {
+            magnet_force: 0.0,
+            ..MatchConfig::default()
+        };
+        state.magnets.push(Magnet {
+            pos: Vec2 { x: 16.0, y: 9.0 },
+            attracting: true,
+            ticks: 100,
+        });
+        state.balls[0].pos = Vec2 { x: 20.0, y: 9.0 };
+        state.balls[0].vel = Vec2 { x: 16.0, y: 0.0 };
+        tick(&mut state, Input::neutral(), Input::neutral());
+        assert!(near(state.balls[0].vel.x, 16.0), "zero force bends nothing");
+
+        // A cadence of one tick waves every tick: the countdown resets to the
+        // configured cadence, not the standing one.
+        let mut state = playing();
+        state.config = MatchConfig {
+            brick_wave_ticks: 1,
+            ..MatchConfig::default()
+        };
+        state.brick_wave_ticks = 1;
+        tick(&mut state, Input::neutral(), Input::neutral());
+        assert!(
+            (1..=3).contains(&state.bricks.len()),
+            "a wave spawned at the configured cadence"
+        );
+        assert_eq!(
+            state.brick_wave_ticks, 1,
+            "the countdown reset to the configured cadence"
+        );
+
+        // A cap of zero stands nothing, whatever the wave wanted.
+        let mut state = playing();
+        state.config = MatchConfig {
+            brick_cap: 0,
+            ..MatchConfig::default()
+        };
+        state.brick_wave_ticks = 1;
+        tick(&mut state, Input::neutral(), Input::neutral());
+        assert!(state.bricks.is_empty(), "a zero cap stands no bricks");
+
+        // A ghost window of zero spawns solid: the brick is breakable at once.
+        let mut state = playing();
+        state.config = MatchConfig {
+            brick_ghost_ticks: 0,
+            ..MatchConfig::default()
+        };
+        state.brick_wave_ticks = 1;
+        tick(&mut state, Input::neutral(), Input::neutral());
+        for brick in &state.bricks {
+            assert_eq!(brick.ghost_ticks, 0, "the brick spawned solid");
+        }
+    }
+
+    #[test]
     fn a_snapshot_without_a_config_parses_as_the_defaults() {
         // The wire keeps old snapshots parseable: a state serialised before
         // the config field existed reads back with the default rules.
@@ -2715,6 +2799,11 @@ mod tests {
             effect_ticks: 0,
             toxic_lifetime_ticks: 0,
             spin_strength: 99.0,
+            magnet_range: -5.0,
+            magnet_force: -1.0,
+            brick_wave_ticks: 0,
+            brick_cap: 999,
+            brick_ghost_ticks: 99_999,
         };
         let config = absurd.sanitized();
         assert_eq!(config.winning_score, 1);
@@ -2734,6 +2823,17 @@ mod tests {
         assert!(config.effect_ticks >= 1);
         assert!(config.toxic_lifetime_ticks >= 1);
         assert_eq!(config.spin_strength, 2.0, "the spin knob folds into [0, 2]");
+        assert_eq!(config.magnet_range, 0.0, "the reach folds into [0, 32]");
+        assert_eq!(config.magnet_force, 0.0, "the force folds into [0, 100]");
+        assert_eq!(
+            config.brick_wave_ticks, 1,
+            "the cadence folds into [1, 3600]"
+        );
+        assert_eq!(config.brick_cap, 32, "the cap folds into [0, 32]");
+        assert_eq!(
+            config.brick_ghost_ticks, 600,
+            "the ghost window folds into [0, 600]"
+        );
     }
 
     #[test]

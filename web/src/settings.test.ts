@@ -1,7 +1,12 @@
 import { describe, expect, it } from "vitest";
 import {
   BALL_SPEED,
+  BRICK_CAP,
+  BRICK_GHOST_TICKS,
+  BRICK_WAVE_TICKS,
   EFFECT_TICKS,
+  MAGNET_FORCE,
+  MAGNET_RANGE,
   MAX_BALL_SPEED,
   MAX_POWER_UPS,
   POWERUP_LIFETIME_TICKS,
@@ -30,6 +35,11 @@ describe("toConfig", () => {
     expect(config.effect_ticks).toBe(EFFECT_TICKS);
     expect(config.toxic_lifetime_ticks).toBe(TOXIC_LIFETIME_TICKS);
     expect(config.spin_strength).toBe(SPIN_STRENGTH_DEFAULT);
+    expect(config.magnet_range).toBe(MAGNET_RANGE);
+    expect(config.magnet_force).toBe(MAGNET_FORCE);
+    expect(config.brick_wave_ticks).toBe(BRICK_WAVE_TICKS);
+    expect(config.brick_cap).toBe(BRICK_CAP);
+    expect(config.brick_ghost_ticks).toBe(BRICK_GHOST_TICKS);
   });
 
   it("scales the spawn window with the drop frequency", () => {
@@ -51,6 +61,11 @@ describe("toConfig", () => {
       effect_seconds: 0,
       max_power_ups: 0,
       spin_strength: 9,
+      magnet_range: -5,
+      magnet_force: -1,
+      brick_wave_ticks: 0,
+      brick_cap: 999,
+      brick_ghost_ticks: 99_999,
     });
     expect(config.winning_score).toBe(1);
     expect(config.ball_speed).toBe(100);
@@ -58,6 +73,11 @@ describe("toConfig", () => {
     expect(config.effect_ticks).toBe(1);
     expect(config.max_power_ups).toBe(1);
     expect(config.spin_strength).toBe(2);
+    expect(config.magnet_range).toBe(0);
+    expect(config.magnet_force).toBe(0);
+    expect(config.brick_wave_ticks).toBe(1);
+    expect(config.brick_cap).toBe(32);
+    expect(config.brick_ghost_ticks).toBe(600);
   });
 
   it("survives a hand-edited frequency", () => {

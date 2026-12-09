@@ -121,6 +121,11 @@ const DEFAULT_CONFIG = {
   effect_ticks: 480,
   toxic_lifetime_ticks: 600,
   spin_strength: 1,
+  magnet_range: 6,
+  magnet_force: 15,
+  brick_wave_ticks: 240,
+  brick_cap: 12,
+  brick_ghost_ticks: 36,
 };
 
 async function main() {

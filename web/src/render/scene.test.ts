@@ -5,10 +5,12 @@ import {
   BALL_SPEED,
   COURT_HEIGHT,
   COURT_WIDTH,
+  MAGNET_RANGE,
   MAX_BALL_SPEED,
   PADDLE_HEIGHT,
   PADDLE_INSET,
 } from "../constants";
+import { DEFAULT_SETTINGS, toConfig } from "../settings";
 import { Effects } from "./effects";
 import type { GameEvent } from "./events";
 import { matchState } from "./fixture";
@@ -414,6 +416,21 @@ describe("GameScene", () => {
     expect(fieldMaterial.color.getHex()).toBe(0xee44ff);
     const orbMaterial = scene.magnetOrbs[0].material as THREE.MeshStandardMaterial;
     expect(orbMaterial.color.getHex()).toBe(0xee44ff);
+  });
+
+  it("scales the field disc to the config's reach", () => {
+    const scene = new GameScene(ASPECT);
+    scene.sync(
+      matchState({
+        magnets: [{ pos: { x: 16, y: 9 }, attracting: true, ticks: 100 }],
+        config: { ...toConfig(DEFAULT_SETTINGS), magnet_range: 12 },
+      }),
+      new Effects(),
+    );
+    // The disc is built at the standing reach; a doubled reach doubles the
+    // drawn field, so the renderer never draws a stale reach (ADR 0029).
+    expect(scene.magnetFields[0].scale.x).toBeCloseTo(12 / MAGNET_RANGE);
+    expect(scene.magnetFields[0].scale.y).toBeCloseTo(12 / MAGNET_RANGE);
   });
 
   it("places one block per standing brick, scaled to the snapshot", () => {

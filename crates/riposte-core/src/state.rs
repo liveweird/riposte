@@ -3,7 +3,10 @@
 //! These are plain, serializable data — the same shapes travel over the wire and
 //! into WebAssembly. All behaviour lives in [`crate::sim`].
 
-use crate::sim::SPIN_STRENGTH_DEFAULT;
+use crate::sim::{
+    BRICK_CAP, BRICK_GHOST_TICKS, BRICK_WAVE_TICKS, MAGNET_FORCE, MAGNET_RANGE,
+    SPIN_STRENGTH_DEFAULT,
+};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -256,6 +259,28 @@ pub struct MatchConfig {
     /// config that names no spin to the base feel.
     #[serde(default = "spin_strength_default")]
     pub spin_strength: f64,
+    /// How far a magnet's field reaches, in court units (ADR 0025). `serde
+    /// (default)` keeps pre-magnet configs parseable, folding a config that
+    /// names no reach to the court's standing range.
+    #[serde(default = "magnet_range_default")]
+    pub magnet_range: f64,
+    /// How hard a magnet's field bends the ball, in court units per second
+    /// (ADR 0025). `serde(default)` keeps pre-magnet configs parseable.
+    #[serde(default = "magnet_force_default")]
+    pub magnet_force: f64,
+    /// Ticks between brick waves (ADR 0026). `serde(default)` keeps pre-brick
+    /// configs parseable, folding a config that names no cadence to the
+    /// standing one.
+    #[serde(default = "brick_wave_ticks_default")]
+    pub brick_wave_ticks: u32,
+    /// The most bricks standing at once (ADR 0026). `serde(default)` keeps
+    /// pre-brick configs parseable.
+    #[serde(default = "brick_cap_default")]
+    pub brick_cap: u32,
+    /// Ticks a brick ghosts before it solidifies (ADR 0026). `serde(default)`
+    /// keeps pre-brick configs parseable.
+    #[serde(default = "brick_ghost_ticks_default")]
+    pub brick_ghost_ticks: u32,
 }
 
 /// The wire default for a config that names no spin strength: the base feel
@@ -264,6 +289,29 @@ pub struct MatchConfig {
 /// `Default`.
 fn spin_strength_default() -> f64 {
     SPIN_STRENGTH_DEFAULT
+}
+
+/// The wire defaults for the magnets' and bricks' standing tuning (ADR 0025,
+/// ADR 0026): a config that names none of them folds to the constants the court
+/// has always played with.
+fn magnet_range_default() -> f64 {
+    MAGNET_RANGE
+}
+
+fn magnet_force_default() -> f64 {
+    MAGNET_FORCE
+}
+
+fn brick_wave_ticks_default() -> u32 {
+    BRICK_WAVE_TICKS
+}
+
+fn brick_cap_default() -> u32 {
+    BRICK_CAP as u32
+}
+
+fn brick_ghost_ticks_default() -> u32 {
+    BRICK_GHOST_TICKS
 }
 
 /// Whether play is live or the match has ended.
