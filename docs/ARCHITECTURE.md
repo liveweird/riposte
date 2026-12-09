@@ -204,3 +204,36 @@ the core to fixed-point integers — the public contract and API stay the same.
   bank; the spend is first-in first-out whatever the kind, and a fireball that
   lands wins the point outright
   ([ADR 0023](./adr/0023-the-shelf-grows.md)).
+- **17 — the cpu wields the shelf:** done — every tier spends the buffs it
+  holds, each at its own moment — the front of the bank decides what, the
+  moment decides when
+  ([ADR 0024](./adr/0024-the-cpu-wields-the-shelf.md)).
+- **18 — the magnets leave the paddle:** done — a caught magnet deploys a
+  floating object at the court's centre, bending every ball within its reach
+  until it fades — the fields sum and cancel, and the point clears them
+  ([ADR 0025](./adr/0025-the-magnets-float.md)).
+- **19 — the bricks wave in:** done — the court starts with no wall; every so
+  often a wave of one to three bricks ghosts in at random central spots,
+  solidifies, and stands until the ball breaks it — the field is rebuilt by
+  waves and eroded by the rally
+  ([ADR 0026](./adr/0026-the-bricks-wave-in.md)).
+- **20 — the point highlight becomes a replay:** done — when a point is decided
+  the renderer replays the ~1.5 s of rally before it — a ghost ball traces the
+  path of the ball that left while the camera follows — and the hold grows to
+  fit it
+  ([ADR 0027](./adr/0027-the-point-highlight-becomes-a-replay.md)).
+- **21 — the controls reverse:** done — a caught debuff inverts the paddle — up
+  pulls down, down pulls up — for the effect window, inverting the CPU exactly
+  as it inverts the player, and the paddle pulses its jarring rose so the
+  trouble reads at a glance
+  ([ADR 0028](./adr/0028-the-controls-reverse.md)).
+- **22 — the tuning rides with the rules:** done — the magnets' reach and force
+  and the bricks' cadence, cap, and ghost window leave the sim constants for
+  match-config knobs — old configs fold to the standing game, the settings
+  panel tunes them, and the field disc scales to the reach
+  ([ADR 0029](./adr/0029-the-tuning-rides-with-the-rules.md)).
+- **23 — the cpu learns the court:** done — the intercept now models the
+  magnets' bend and the bricks' strike, forward-integrating the sim's own
+  flight math, so the CPU aims at the flight the ball actually flies — the
+  field and the wall are no longer blind spots in the opponent
+  ([ADR 0030](./adr/0030-the-cpu-learns-the-court.md)).
