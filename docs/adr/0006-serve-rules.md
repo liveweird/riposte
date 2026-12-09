@@ -30,8 +30,10 @@ set entirely by the ball. Milestone 3 asked for serve rules and rally tuning.
   (40), with a 60° maximum rebound angle. Measured consequences: the ball
   crosses the court in 2.0 s at serve speed, 0.8 s at cap; a paddle crosses the
   court in ~1.3 s, so once the ball passes ~25 u/s the rally outruns the
-  paddles — escalation is intentional. Further tuning is deferred to playtest
-  data rather than guessed at now; the constants are the documented knobs.
+  paddles — escalation is intentional. The pacing knobs — serve delay,
+  per-hit acceleration, and the speed cap — graduated to match-config knobs
+  (ADR 0014), so tuning a match is a setting rather than a code change; the
+  standing values are the documented defaults.
 
 ## Consequences
 
@@ -41,8 +43,8 @@ set entirely by the ball. Milestone 3 asked for serve rules and rally tuning.
   in hotseat and online play, and observable in the snapshot contract.
 
 **Negative / accepted costs**
-- The state contract grows by two fields (mirrored by hand in
-  `web/src/protocol.ts` until the ts-rs codegen lands).
+- The state contract grows by two fields (the generated mirror carries them
+  automatically — ADR 0007).
 - A point takes ~0.75 s longer to resolve; the match rhythm is slightly slower.
 
 ## Alternatives considered

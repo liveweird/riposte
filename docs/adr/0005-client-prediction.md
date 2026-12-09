@@ -56,8 +56,9 @@ textbook prediction strategies, which all need both players' inputs.
   jitters.
 - The client carries the WASM core in online mode too (it already did for
   hotseat; no new bundle cost in practice).
-- The protocol mirror (`web/src/protocol.ts`) grows with the state contract
-  until the `TODO(contract)` ts-rs codegen lands.
+- The protocol mirror (`web/src/protocol.ts`) is generated from the Rust
+  contract (`make contract`) and CI fails on drift (ADR 0007), so a contract
+  change shows up as a generated-file diff rather than a hand-kept mirror.
 
 ## Alternatives considered
 
