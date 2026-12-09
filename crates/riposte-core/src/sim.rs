@@ -172,7 +172,7 @@ pub(crate) const BRICK_HEIGHT: f64 = 1.5;
 /// straight through — before it solidifies and begins to bounce and break.
 pub const BRICK_WAVE_TICKS: u32 = 240;
 pub const BRICK_GHOST_TICKS: u32 = 36;
-pub const BRICK_CAP: usize = 12;
+pub const BRICK_CAP: usize = 6;
 /// The serve corridor a wave keeps clear, in court units above and below the
 /// centre line (ADR 0018, ADR 0026): the serve, fired from the centre, passes
 /// straight through the open band.

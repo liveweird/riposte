@@ -37,7 +37,7 @@ the rally, because there is only one source.
 
 A hypothetical strike destroys its brick in the prediction, exactly as in the
 rally; the court's own bricks wait for the real tick. The clone is small — the
-cap holds the field at twelve — and runs on the reaction cadence, not every
+standing cap holds the field — and runs on the reaction cadence, not every
 tick.
 
 ### What is still ignored, and why
@@ -73,7 +73,7 @@ weaker field gives the CPU a wider or weaker read.
   deviation — the CPU re-aims every `reaction_ticks` — and the bound is
   documented, not hidden.
 - The bricks are cloned per prediction: a small allocation on the reaction
-  cadence. The cap holds the field at twelve, so the clone is bounded.
+  cadence. The standing cap holds the field, so the clone is bounded.
 
 ## Alternatives considered
 

@@ -41,7 +41,7 @@ by construction, since the y-band the spawn draws from always excludes it. The
 spawn also keeps clear of every standing brick and every ball, best-effort: it
 retries a few times for a spot that overlaps neither, and as with the power-up
 spawns it settles for the last candidate if the court is too crowded to find
-one. A wave never raises the standing count past `BRICK_CAP` (12): when the
+one. A wave never raises the standing count past `BRICK_CAP`: when the
 field is full, the wave falls due and spawns nothing. The seeded generator
 drives the spawn, so a match replays exactly from its seed.
 

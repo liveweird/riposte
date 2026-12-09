@@ -25,5 +25,5 @@ export const EFFECT_TICKS = 480;
 export const TOXIC_LIFETIME_TICKS = 600;
 export const SPIN_STRENGTH_DEFAULT = 1;
 export const BRICK_WAVE_TICKS = 240;
-export const BRICK_CAP = 12;
+export const BRICK_CAP = 6;
 export const BRICK_GHOST_TICKS = 36;

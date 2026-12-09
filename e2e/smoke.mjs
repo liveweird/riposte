@@ -124,7 +124,7 @@ const DEFAULT_CONFIG = {
   magnet_range: 6,
   magnet_force: 15,
   brick_wave_ticks: 240,
-  brick_cap: 12,
+  brick_cap: 6,
   brick_ghost_ticks: 36,
 };
 
