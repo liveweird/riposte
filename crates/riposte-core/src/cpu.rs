@@ -9,7 +9,7 @@
 use crate::input::Input;
 use crate::sim::{
     COURT_HEIGHT, COURT_WIDTH, PADDLE_INSET, PADDLE_POWERUP_DRIFT_SPEED, POWERUP_RADIUS, TICK_RATE,
-    bounce_walls, curl_step,
+    bend, bounce_bricks, bounce_walls, curl_step,
 };
 use crate::state::{Ball, BuffKind, GameState, Vec2};
 use serde::{Deserialize, Serialize};
@@ -171,7 +171,7 @@ impl Cpu {
         // reaction cadence, and recentres when nothing approaches.
         if let Some(ball) = most_threatening(state) {
             if self.cooldown == 0 {
-                self.target = intercept_y(ball) + self.rng.unit() * self.tuning.aim_error;
+                self.target = intercept_y(ball, state) + self.rng.unit() * self.tuning.aim_error;
                 self.cooldown = self.tuning.reaction_ticks;
             } else {
                 self.cooldown -= 1;
@@ -382,22 +382,31 @@ fn steer(paddle_y: f64, target: f64) -> Input {
 const PREDICT_TICKS: u32 = 600;
 
 /// The ball's `y` where it will cross the CPU's paddle plane, forward-
-/// integrating the sim's own flight math — the curl and the wall reflection
-/// tick by tick — so the prediction models the curve the ball actually flies
-/// (ADR 0019). Bricks, magnets, and paddles are ignored: the CPU re-aims
-/// every `reaction_ticks`, so any deviation self-corrects.
-fn intercept_y(ball: &Ball) -> f64 {
+/// integrating the sim's own flight math — the magnets' bend, the curl, the
+/// wall reflection, and the brick strike tick by tick — so the prediction
+/// models the flight the ball actually flies (ADR 0019, ADR 0025, ADR 0026).
+/// The bricks are cloned per prediction: a hypothetical strike destroys its
+/// brick here, as in the rally, and the court's own bricks wait for the real
+/// tick. The magnets are read as they stand — a field that fades mid-flight
+/// or a wave that spawns mid-flight is not seen. The paddles, the ball-ball
+/// clashes, the nitro, the power-ups, and the magnets' ageing are still
+/// ignored: the CPU re-aims every `reaction_ticks`, so any deviation
+/// self-corrects.
+fn intercept_y(ball: &Ball, state: &GameState) -> f64 {
     let plane = COURT_WIDTH - PADDLE_INSET;
     if ball.vel.x <= 0.0 {
         // Not travelling toward the CPU's plane; the caller recentres anyway.
         return ball.pos.y;
     }
     let mut flight = *ball;
+    let mut bricks = state.bricks.clone();
     for _ in 0..PREDICT_TICKS {
+        bend(&mut flight, &state.magnets, &state.config);
         curl_step(&mut flight);
         flight.pos.x += flight.vel.x / f64::from(TICK_RATE);
         flight.pos.y += flight.vel.y / f64::from(TICK_RATE);
         bounce_walls(&mut flight);
+        bounce_bricks(&mut bricks, &mut flight);
         if flight.pos.x >= plane {
             return flight.pos.y;
         }
@@ -408,8 +417,12 @@ fn intercept_y(ball: &Ball) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::sim::{BALL_RADIUS, PADDLE_HEIGHT, POWERUP_LIFETIME_TICKS, tick};
-    use crate::state::{BuffKind, BuffPickup, Fireball, MatchStatus, PowerUp, PowerUpKind, Vec2};
+    use crate::sim::{
+        BALL_RADIUS, BRICK_HEIGHT, BRICK_WIDTH, PADDLE_HEIGHT, POWERUP_LIFETIME_TICKS, tick,
+    };
+    use crate::state::{
+        Brick, BuffKind, BuffPickup, Fireball, Magnet, MatchStatus, PowerUp, PowerUpKind, Vec2,
+    };
 
     fn playing() -> GameState {
         let mut state = GameState::new();
@@ -503,12 +516,12 @@ mod tests {
         let mut state = playing();
         state.balls[0].pos = Vec2 { x: 4.0, y: 9.0 };
         state.balls[0].vel = Vec2 { x: 16.0, y: 0.0 };
-        assert!((intercept_y(&state.balls[0]) - 9.0).abs() < 1e-9);
+        assert!((intercept_y(&state.balls[0], &state) - 9.0).abs() < 1e-9);
 
         // A ball heading for the top wall folds back down.
         state.balls[0].pos = Vec2 { x: 2.0, y: 17.0 };
         state.balls[0].vel = Vec2 { x: 16.0, y: 10.0 };
-        let y = intercept_y(&state.balls[0]);
+        let y = intercept_y(&state.balls[0], &state);
         assert!(
             (BALL_RADIUS..=COURT_HEIGHT - BALL_RADIUS).contains(&y),
             "the prediction stays inside the court"
@@ -531,7 +544,7 @@ mod tests {
         state.balls[0].pos = Vec2 { x: 4.0, y: 9.0 };
         state.balls[0].vel = Vec2 { x: 16.0, y: 0.0 };
         state.balls[0].spin = 0.9;
-        let predicted = intercept_y(&state.balls[0]);
+        let predicted = intercept_y(&state.balls[0], &state);
         // A level shot: the straight-line prediction would stay at 9. The
         // curve is what the new intercept models.
         assert!(
@@ -553,6 +566,136 @@ mod tests {
         assert!(
             (actual - predicted).abs() < 1e-9,
             "the prediction meets the ball where it actually crosses: {actual} vs {predicted}"
+        );
+    }
+
+    #[test]
+    fn the_intercept_models_the_magnet_bend() {
+        // The regression test that locks the CPU's field awareness (ADR 0030):
+        // a field bends the ball's flight, and the prediction models the bend
+        // — it meets the ball exactly where the ball actually crosses the
+        // plane, not where the empty court would have it.
+        let mut state = playing();
+        // A clean court for the measurement: the wave's clock is parked so no
+        // brick spawns while the shot runs.
+        state.bricks.clear();
+        state.brick_wave_ticks = u32::MAX;
+        // A field above the ball's path, pulling: the level shot curves up.
+        state.magnets.push(Magnet {
+            pos: Vec2 { x: 16.0, y: 14.2 },
+            attracting: true,
+            ticks: 600,
+        });
+        state.balls[0].pos = Vec2 { x: 4.0, y: 9.0 };
+        state.balls[0].vel = Vec2 { x: 16.0, y: 0.0 };
+        let predicted = intercept_y(&state.balls[0], &state);
+        // A level shot on the empty court would stay at 9. The bend is what
+        // the new intercept models.
+        assert!(
+            (predicted - 9.0).abs() > 1.0,
+            "the field bends the aim off the level line"
+        );
+        // The same geometry, repelling: the field pushes the ball the other
+        // way, and the prediction reads the polarity too.
+        state.magnets[0].attracting = false;
+        let repelled = intercept_y(&state.balls[0], &state);
+        assert!(
+            (repelled - predicted).abs() > 1.0,
+            "the repel bends the aim the other way"
+        );
+        state.magnets[0].attracting = true;
+        // Park the paddle out of the way: the ball must cross the plane.
+        state.right_paddle.y = 2.0;
+        let plane = COURT_WIDTH - PADDLE_INSET;
+        let mut actual = None;
+        for _ in 0..300 {
+            tick(&mut state, Input::neutral(), Input::neutral());
+            if state.balls[0].pos.x >= plane {
+                actual = Some(state.balls[0].pos.y);
+                break;
+            }
+        }
+        let actual = actual.expect("the ball crosses the plane");
+        assert!(
+            (actual - predicted).abs() < 1e-9,
+            "the prediction meets the ball where it actually crosses: {actual} vs {predicted}"
+        );
+    }
+
+    #[test]
+    fn the_intercept_models_the_brick_strike() {
+        // The regression test that locks the CPU's wall awareness (ADR 0030):
+        // a solid brick in the flight path reflects the ball, and the
+        // prediction models the reflection — it meets the ball exactly where
+        // the ball actually crosses the plane, not where the empty court would
+        // have it.
+        let mut state = playing();
+        // A clean court for the measurement: the wave's clock is parked so no
+        // brick spawns while the shot runs.
+        state.bricks.clear();
+        state.brick_wave_ticks = u32::MAX;
+        state.balls[0].pos = Vec2 { x: 4.0, y: 8.0 };
+        state.balls[0].vel = Vec2 { x: 16.0, y: 1.2 };
+        // The empty court's crossing: no brick stands yet.
+        let empty = intercept_y(&state.balls[0], &state);
+        // A solid brick low in the centre: the rising shot grazes its
+        // underside and is reflected downward, its crossing well below the
+        // empty court's line.
+        state.bricks.push(Brick {
+            pos: Vec2 { x: 16.0, y: 10.0 },
+            width: BRICK_WIDTH,
+            height: BRICK_HEIGHT,
+            ghost_ticks: 0,
+        });
+        let predicted = intercept_y(&state.balls[0], &state);
+        assert!(
+            (predicted - empty).abs() > 1.0,
+            "the strike bends the aim off the empty court's line"
+        );
+        // Park the paddle out of the way: the ball must cross the plane.
+        state.right_paddle.y = 2.0;
+        let plane = COURT_WIDTH - PADDLE_INSET;
+        let mut actual = None;
+        for _ in 0..300 {
+            tick(&mut state, Input::neutral(), Input::neutral());
+            if state.balls[0].pos.x >= plane {
+                actual = Some(state.balls[0].pos.y);
+                break;
+            }
+        }
+        let actual = actual.expect("the ball crosses the plane");
+        assert!(
+            (actual - predicted).abs() < 1e-9,
+            "the prediction meets the ball where it actually crosses: {actual} vs {predicted}"
+        );
+    }
+
+    #[test]
+    fn the_intercept_passes_through_a_ghosting_brick() {
+        // A ghosting brick is not yet solid (ADR 0026): the prediction reads
+        // it as the rally does — the ball passes straight through, and the
+        // aim stays on the empty court's line (ADR 0030).
+        let mut state = playing();
+        // A clean court for the measurement: the wave's clock is parked so no
+        // brick spawns while the shot runs.
+        state.bricks.clear();
+        state.brick_wave_ticks = u32::MAX;
+        state.balls[0].pos = Vec2 { x: 4.0, y: 8.0 };
+        state.balls[0].vel = Vec2 { x: 16.0, y: 1.2 };
+        // The empty court's crossing: no brick stands yet.
+        let empty = intercept_y(&state.balls[0], &state);
+        // The same brick as the strike test, but ghosting: the ball passes
+        // through it, so the aim must not move.
+        state.bricks.push(Brick {
+            pos: Vec2 { x: 16.0, y: 10.0 },
+            width: BRICK_WIDTH,
+            height: BRICK_HEIGHT,
+            ghost_ticks: 10,
+        });
+        let ghosted = intercept_y(&state.balls[0], &state);
+        assert!(
+            (ghosted - empty).abs() < 1e-9,
+            "the ghosting brick let the aim stand: {ghosted} vs {empty}"
         );
     }
 

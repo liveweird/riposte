@@ -7,14 +7,6 @@ yet, `[parked]` and `[blocked]` are on hold. Done items are removed,
 not struck through. The order below is the order the player set on
 2026-12-09.
 
-## Deferred follow-ups
-
-- [todo] **CPU models the field & bricks**
-  ([ADR 0024](docs/adr/0024-the-cpu-wields-the-shelf.md),
-  [ADR 0026](docs/adr/0026-the-bricks-wave-in.md)). The CPU's intercept
-  ignores magnet bending and bricks; modelling them makes the CPU
-  smarter.
-
 ## Docs hygiene
 
 - [new] **ADR 0005's stale `TODO(contract)` note**

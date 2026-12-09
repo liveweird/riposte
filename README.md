@@ -70,6 +70,10 @@ in the browser.
 > settings panel tunes them, and a config that names none folds to the
 > standing game
 > ([ADR 0029](docs/adr/0029-the-tuning-rides-with-the-rules.md)).
+> The CPU learns the court: the intercept now models the magnets' bend and the
+> bricks' strike, forward-integrating the sim's own flight math, so the CPU
+> aims at the flight the ball actually flies
+> ([ADR 0030](docs/adr/0030-the-cpu-learns-the-court.md)).
 
 Two paddles, one ball, first to 11. Play online, hotseat, or against the CPU
 — on a 3D court that keeps growing.

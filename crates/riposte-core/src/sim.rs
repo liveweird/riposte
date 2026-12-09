@@ -161,9 +161,10 @@ const NITRO_FACTOR: f64 = 2.0;
 const FIREBALL_SPEED: f64 = 30.0;
 /// A brick's width and height, in court units (ADR 0018). The renderer draws
 /// each brick from the dimensions the snapshot carries, so these only shape
-/// the bricks the simulation spawns.
-const BRICK_WIDTH: f64 = 1.4;
-const BRICK_HEIGHT: f64 = 1.5;
+/// the bricks the simulation spawns. The CPU's intercept reads them to model
+/// the strike (ADR 0030).
+pub(crate) const BRICK_WIDTH: f64 = 1.4;
+pub(crate) const BRICK_HEIGHT: f64 = 1.5;
 /// The brick waves (ADR 0026): the court starts with no bricks; every
 /// `BRICK_WAVE_TICKS` a wave of one to three spawns ghosting at random central
 /// positions, and a wave never raises the standing count past `BRICK_CAP`. A
@@ -722,10 +723,48 @@ fn age_magnets(state: &mut GameState) {
     magnets.retain(|magnet| magnet.ticks > 0);
 }
 
-/// Bend every ball within a living field's reach (ADR 0025). The force is
-/// applied before the balls move, so this tick's motion already carries it; a
+/// Bend one ball by every living field within its reach (ADR 0025): each
+/// field pulls or pushes along the line between ball and object, and the
+/// fields sum — an attract and a repel of equal strength cancel. The kick is
+/// applied before the ball moves, so this tick's motion already carries it; a
 /// ball's speed is capped at the ceiling, so the field bends a rally without
 /// ever outrunning the rules.
+///
+/// The live tick runs this per ball; the CPU's intercept runs it per
+/// hypothetical tick, so one source of the bend serves both (ADR 0030).
+pub(crate) fn bend(ball: &mut Ball, magnets: &[Magnet], config: &MatchConfig) {
+    let kick = config.magnet_force / f64::from(TICK_RATE);
+    let mut vx = 0.0;
+    let mut vy = 0.0;
+    for magnet in magnets.iter() {
+        let dx = magnet.pos.x - ball.pos.x;
+        let dy = magnet.pos.y - ball.pos.y;
+        let dist = dx.hypot(dy);
+        if dist == 0.0 || dist > config.magnet_range {
+            continue;
+        }
+        let sign = if magnet.attracting { 1.0 } else { -1.0 };
+        let scale = kick / dist * sign;
+        vx += dx * scale;
+        vy += dy * scale;
+    }
+    if vx == 0.0 && vy == 0.0 {
+        return;
+    }
+    ball.vel.x += vx;
+    ball.vel.y += vy;
+    // Cap the speed at the ceiling, keeping the direction: the field
+    // bends a rally, it does not accelerate it past the rules.
+    let speed = ball.vel.x.hypot(ball.vel.y);
+    if speed > config.max_ball_speed {
+        let cap = config.max_ball_speed / speed;
+        ball.vel.x *= cap;
+        ball.vel.y *= cap;
+    }
+}
+
+/// Bend every ball within a living field's reach (ADR 0025), one `bend` per
+/// ball: the fields sum, and the ceiling holds.
 fn step_magnets(state: &mut GameState) {
     let GameState {
         balls,
@@ -733,38 +772,8 @@ fn step_magnets(state: &mut GameState) {
         config,
         ..
     } = state;
-    // Bend every ball within a living magnet's reach. Each field pulls or
-    // pushes along the line between ball and object, and the fields sum — an
-    // attract and a repel of equal strength cancel.
-    let kick = config.magnet_force / f64::from(TICK_RATE);
     for ball in balls.iter_mut() {
-        let mut vx = 0.0;
-        let mut vy = 0.0;
-        for magnet in magnets.iter() {
-            let dx = magnet.pos.x - ball.pos.x;
-            let dy = magnet.pos.y - ball.pos.y;
-            let dist = dx.hypot(dy);
-            if dist == 0.0 || dist > config.magnet_range {
-                continue;
-            }
-            let sign = if magnet.attracting { 1.0 } else { -1.0 };
-            let scale = kick / dist * sign;
-            vx += dx * scale;
-            vy += dy * scale;
-        }
-        if vx == 0.0 && vy == 0.0 {
-            continue;
-        }
-        ball.vel.x += vx;
-        ball.vel.y += vy;
-        // Cap the speed at the ceiling, keeping the direction: the field
-        // bends a rally, it does not accelerate it past the rules.
-        let speed = ball.vel.x.hypot(ball.vel.y);
-        if speed > config.max_ball_speed {
-            let cap = config.max_ball_speed / speed;
-            ball.vel.x *= cap;
-            ball.vel.y *= cap;
-        }
+        bend(ball, magnets, config);
     }
 }
 
@@ -890,13 +899,16 @@ fn has_wall(paddle: &Paddle) -> bool {
         .any(|effect| effect.kind == PowerUpKind::Wall)
 }
 
-/// Resolve the ball against the standing bricks: the first solid brick the
-/// ball overlaps is destroyed, and the ball reflects off the face it struck and
-/// is seated one radius clear of it (ADR 0018). A ghosting brick is not yet
-/// solid — the ball passes straight through it (ADR 0026). Bricks are visited
-/// in list order, so the resolution is deterministic; a ball ploughing the
-/// field at speed breaks one brick per tick.
-fn bounce_bricks(bricks: &mut Vec<Brick>, ball: &mut Ball) {
+/// Resolve the ball against the standing bricks: the first solid brick it
+/// touches is struck — the ball reflects off the face it hit, is seated one
+/// radius clear of it, and the brick is destroyed (ADR 0018). A ghosting brick
+/// is not yet solid — the ball passes straight through it (ADR 0026). Bricks
+/// are visited in list order, so the resolution is deterministic; a ball
+/// ploughing the field at speed breaks one brick per tick. The live tick runs
+/// this per ball; the CPU's intercept runs it per hypothetical tick against
+/// its own copy of the bricks, so one source of the strike serves both (ADR
+/// 0030).
+pub(crate) fn bounce_bricks(bricks: &mut Vec<Brick>, ball: &mut Ball) {
     let Some(index) = bricks.iter().position(|brick| {
         // A ghosting brick is not yet solid: the ball passes through it.
         if brick.ghost_ticks > 0 {
