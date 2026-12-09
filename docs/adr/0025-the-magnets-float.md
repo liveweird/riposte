@@ -74,9 +74,11 @@ the shield — its window, its read — stands.
 - **Keeping the paddle aura and adding the object as a second magnet** —
   rejected: two magnets with two anchoring rules would double the mechanic's
   vocabulary for no new play.
-- **Letting the catcher place the magnet** — deferred: placement needs its
-  own rules (cost, range, who may place) and is a slice of its own; this slice
-  ships the object at the centre first.
+- **Letting the catcher place the magnet** — deferred, then set aside: the
+  player revisited placement and chose to keep the object at the court's
+  centre, deployed on the catch. Placement would need its own rules (cost,
+  range, who may place) and be a slice of its own; the centre deployment
+  stands, and no placement mechanic is owed.
 - **Clearing the magnet only on its own window, not on the point** — rejected:
   the point-clear invariant ("each rally starts clean") covers every court
   object; a magnet that outlived the point would be the one object the

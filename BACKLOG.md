@@ -9,10 +9,6 @@ not struck through. The order below is the order the player set on
 
 ## Deferred follow-ups
 
-- [todo] **Magnet placement**
-  ([ADR 0025](docs/adr/0025-the-magnets-float.md)). Let the catcher place
-  the magnet instead of it always deploying at court centre; needs its
-  own rules — cost, range, who may place.
 - [todo] **Tuning knobs → match config**
   ([ADR 0026](docs/adr/0026-the-bricks-wave-in.md),
   [ADR 0025](docs/adr/0025-the-magnets-float.md)). Magnet range and
