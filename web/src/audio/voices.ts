@@ -26,9 +26,10 @@ const COLLECT: Voice = { wave: "sine", freq: 440, glide: 880, duration: 0.12, ga
 const ICICLE_FIRE: Voice = { wave: "sine", freq: 1100, glide: 1700, duration: 0.1, gain: 0.3 };
 // The freeze landing: a cold descending crack — the paddle icing over.
 const FREEZE_LAND: Voice = { wave: "triangle", freq: 320, glide: 110, duration: 0.28, gain: 0.45 };
-// The brick giving way: a quick descending crack — masonry breaking, sharper
-// than a wall bounce and shorter than the freeze it resembles.
-const BRICK_BREAK: Voice = { wave: "square", freq: 760, glide: 220, duration: 0.09, gain: 0.35 };
+// The brick giving way: a soft, low descent — masonry settling rather than
+// cracking. Kept ambient and mild (sine, well under the rally's voices) so the
+// bricks' texture never grates, however many fall in a wave.
+const BRICK_BREAK: Voice = { wave: "sine", freq: 300, glide: 160, duration: 0.2, gain: 0.1 };
 
 /**
  * The voice for one derived event.
