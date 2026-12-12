@@ -847,10 +847,12 @@ fn bounce_paddles(
     }
 }
 
-/// Does the paddle's live extent cover `ball_y`?
-fn covers(ball_y: f64, paddle: &Paddle) -> bool {
+/// Does the paddle's live extent cover `y`? The ball's rebound and the
+/// projectile strike (ADR 0033) both read the paddle's extent this way: a
+/// dodge that moves the paddle out of the projectile's height beats the shot.
+fn covers(y: f64, paddle: &Paddle) -> bool {
     let half = paddle.height / 2.0;
-    ball_y >= paddle.y - half && ball_y <= paddle.y + half
+    y >= paddle.y - half && y <= paddle.y + half
 }
 
 /// Reflect the ball off a paddle, angling the rebound by how off-centre the hit
@@ -1288,9 +1290,11 @@ fn waste_docked_buff_pickups(state: &mut GameState) {
 }
 
 /// Step the icicles in flight: move each straight toward the far paddle, and
-/// on arrival freeze that paddle where it stands. The icicle ignores walls,
-/// bricks, and the ball — it flies its straight line to the target plane and
-/// freezes whoever is there (ADR 0020).
+/// on a strike freeze that paddle where it stands. The icicle ignores walls,
+/// bricks, and the ball — it flies its straight line to the target plane. The
+/// freeze lands only if the far paddle is actually in the icicle's path: its
+/// live extent must cover the icicle's height. A dodge beats the shot, and the
+/// icicle spends itself on the empty plane (ADR 0033).
 fn step_icicles(state: &mut GameState, dt: f64) {
     let mut i = 0;
     while i < state.icicles.len() {
@@ -1298,20 +1302,27 @@ fn step_icicles(state: &mut GameState, dt: f64) {
         icicle.pos.x += icicle.vel.x * dt;
         icicle.pos.y += icicle.vel.y * dt;
         // Arrival is crossing the target's plane: an icicle flying right has
-        // reached the right paddle, one flying left the left one. The freeze
-        // lands regardless of the icicle's y — the target plane is the target.
-        let arrived = if icicle.vel.x > 0.0 {
+        // reached the right paddle, one flying left the left one.
+        let bound_right = icicle.vel.x > 0.0;
+        let arrived = if bound_right {
             icicle.pos.x >= COURT_WIDTH - PADDLE_INSET
         } else {
             icicle.pos.x <= PADDLE_INSET
         };
         if arrived {
-            let target = if icicle.vel.x > 0.0 {
-                &mut state.right_paddle
+            let struck = if bound_right {
+                covers(icicle.pos.y, &state.right_paddle)
             } else {
-                &mut state.left_paddle
+                covers(icicle.pos.y, &state.left_paddle)
             };
-            target.frozen_ticks = FREEZE_TICKS;
+            if struck {
+                let target = if bound_right {
+                    &mut state.right_paddle
+                } else {
+                    &mut state.left_paddle
+                };
+                target.frozen_ticks = FREEZE_TICKS;
+            }
             state.icicles.remove(i);
             continue;
         }
@@ -1320,13 +1331,16 @@ fn step_icicles(state: &mut GameState, dt: f64) {
 }
 
 /// Step the fireballs in flight: move each straight toward the far paddle, and
-/// on arrival win the point for its spender — the far paddle's owner loses it
-/// (ADR 0023). Like the icicle it ignores walls, bricks, and the ball, flying
-/// its straight line to the target plane; the point is the whole payoff.
+/// on a strike win the point for its spender — the far paddle's owner loses it
+/// (ADR 0023, ADR 0033). Like the icicle it ignores walls, bricks, and the
+/// ball, flying its straight line to the target plane; the point is the whole
+/// payoff, but it lands only if the far paddle is actually in the fireball's
+/// path — its live extent must cover the fireball's height. A dodge beats the
+/// shot, and the fireball spends itself on the empty plane.
 fn step_fireballs(state: &mut GameState, dt: f64) {
     let mut i = 0;
     while i < state.fireballs.len() {
-        let (arrived, right_scored) = {
+        let (arrived, right_scored, struck) = {
             let fireball = &mut state.fireballs[i];
             fireball.pos.x += fireball.vel.x * dt;
             fireball.pos.y += fireball.vel.y * dt;
@@ -1338,13 +1352,27 @@ fn step_fireballs(state: &mut GameState, dt: f64) {
             // A fireball flying left was spent by the right paddle and is bound
             // for the left one: the left side loses, the right side scores. One
             // flying right is the mirror.
-            (arrived, fireball.vel.x < 0.0)
+            let right_scored = fireball.vel.x < 0.0;
+            // The strike reads the target paddle's live extent: the fireball's
+            // height must be covered by the paddle it is bound for (ADR 0033).
+            let struck = if right_scored {
+                covers(fireball.pos.y, &state.left_paddle)
+            } else {
+                covers(fireball.pos.y, &state.right_paddle)
+            };
+            (arrived, right_scored, struck)
         };
         if arrived {
-            // The point is awarded and the court clears beneath the landing, so
-            // stepping stops here: whatever else was in flight is gone.
-            award(state, right_scored);
-            return;
+            if struck {
+                // The point is awarded and the court clears beneath the landing,
+                // so stepping stops here: whatever else was in flight is gone.
+                award(state, right_scored);
+                return;
+            }
+            // A dodge beats the shot: the fireball spends itself on the empty
+            // plane and the rally goes on.
+            state.fireballs.remove(i);
+            continue;
         }
         i += 1;
     }
@@ -3403,9 +3431,36 @@ mod tests {
 
     #[test]
     fn an_icicle_freezes_the_far_paddle_on_arrival() {
-        // An icicle just short of the right paddle's plane, flying right. Its
-        // y is deliberately unlike the paddle's: the freeze lands on arrival
-        // regardless of y — the target plane is the target.
+        // An icicle just short of the right paddle's plane, flying right and
+        // aimed at the paddle's own height: the paddle's live extent covers the
+        // icicle's y, so the strike lands the freeze (ADR 0033).
+        let mut state = playing();
+        state.icicles.push(Icicle {
+            pos: Vec2 {
+                x: COURT_WIDTH - PADDLE_INSET - 0.1,
+                y: state.right_paddle.y,
+            },
+            vel: Vec2 {
+                x: ICICLE_SPEED,
+                y: 0.0,
+            },
+        });
+        tick(&mut state, Input::neutral(), Input::neutral());
+        assert!(
+            state.icicles.is_empty(),
+            "the icicle arrived and was removed"
+        );
+        assert_eq!(
+            state.right_paddle.frozen_ticks, FREEZE_TICKS,
+            "the struck paddle is frozen for its duration"
+        );
+    }
+
+    #[test]
+    fn an_icicle_that_misses_the_paddle_spends_itself_on_the_plane() {
+        // A dodge beats the shot: an icicle flying at a height the far paddle
+        // has vacated arrives, finds the plane empty, and spends itself — no
+        // freeze lands (ADR 0033).
         let mut state = playing();
         state.icicles.push(Icicle {
             pos: Vec2 {
@@ -3422,10 +3477,7 @@ mod tests {
             state.icicles.is_empty(),
             "the icicle arrived and was removed"
         );
-        assert_eq!(
-            state.right_paddle.frozen_ticks, FREEZE_TICKS,
-            "the far paddle is frozen for its duration"
-        );
+        assert_eq!(state.right_paddle.frozen_ticks, 0, "the miss froze nobody");
     }
 
     #[test]
@@ -3641,14 +3693,13 @@ mod tests {
     #[test]
     fn an_icicle_flying_left_freezes_the_left_paddle() {
         // The mirror of the rightward arrival: an icicle just right of the left
-        // paddle's plane, flying left, freezes the left paddle on arrival. Its
-        // y is again deliberately unlike the paddle's — the target plane is the
-        // target.
+        // paddle's plane, flying left and aimed at the paddle's own height, so
+        // the strike lands the freeze (ADR 0033).
         let mut state = playing();
         state.icicles.push(Icicle {
             pos: Vec2 {
                 x: PADDLE_INSET + 0.1,
-                y: 5.0,
+                y: state.left_paddle.y,
             },
             vel: Vec2 {
                 x: -ICICLE_SPEED,
@@ -3662,7 +3713,7 @@ mod tests {
         );
         assert_eq!(
             state.left_paddle.frozen_ticks, FREEZE_TICKS,
-            "the far paddle is frozen for its duration"
+            "the struck paddle is frozen for its duration"
         );
     }
 
@@ -4033,6 +4084,29 @@ mod tests {
         assert!(state.fireballs.is_empty(), "the fireball arrived");
         assert_eq!(state.score.right, 1, "the spender scored");
         assert_eq!(state.score.left, 0, "the far side lost the point");
+    }
+
+    #[test]
+    fn a_fireball_that_misses_the_paddle_spends_itself_on_the_plane() {
+        // A dodge beats the shot: the far paddle has vacated the fireball's
+        // height, so the arriving fireball finds the plane empty and spends
+        // itself — the point is not won (ADR 0033).
+        let mut state = playing();
+        state.left_paddle.buffs = vec![BuffKind::Fireball];
+        state.right_paddle.y = 3.0; // the target has dodged out of the path
+        let press = Input {
+            up: false,
+            down: false,
+            action: true,
+        };
+        tick(&mut state, press, Input::neutral());
+        // Carry it to the far plane: it lands, finds the paddle gone, and is
+        // removed with no point.
+        state.fireballs[0].pos.x = COURT_WIDTH - PADDLE_INSET - 0.1;
+        tick(&mut state, Input::neutral(), Input::neutral());
+        assert!(state.fireballs.is_empty(), "the fireball arrived");
+        assert_eq!(state.score.left, 0, "the miss won no point");
+        assert_eq!(state.score.right, 0, "the far side lost nothing");
     }
 
     #[test]
