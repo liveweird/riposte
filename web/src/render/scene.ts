@@ -13,8 +13,10 @@ import {
   WALL_BEHIND,
 } from "../constants";
 import type { ActiveEffect, BuffKind, GameState, Paddle, PowerUpKind } from "../protocol";
-import { type CloudPoint, type Effects, PARTICLE_MAX, TRAIL_MAX } from "./effects";
+import { type CloudPoint, type Effects, PARTICLE_MAX } from "./effects";
+import type { CourtPoint } from "./events";
 import type { PlaybackFrame, Replay } from "./replay";
+import { gridPixels, type PixelTexture, panelPixels, seamPixels, starPixels } from "./textures";
 
 // Scene geometry and camera tuning (rendering-only choices; the sim treats the
 // court as two-dimensional and knows none of this).
@@ -34,12 +36,34 @@ const CAMERA_NEAR = 0.1;
 const CAMERA_FAR = 200;
 // Juice rendering.
 const SHAKE_AMPLITUDE = 0.9;
-const TRAIL_SIZE = 0.5;
-const TRAIL_COLOR = 0x7fa8ff;
 const TRAIL_Z = BALL_HEIGHT;
 const PARTICLE_SIZE = 0.35;
 const PARTICLE_COLOR = 0xffffff;
 const PARTICLE_Z = 0.5;
+// The ball's ribbon trail (ADR 0032): a tapered strip behind each ball, its
+// hue running hot with the ball's speed and its colour fading to black toward
+// the tail — additive blending, so black is invisible. The trail is the
+// rally's motion drawn as a ribbon, not a point cloud.
+const TRAIL_SAMPLES = 24;
+const TRAIL_WIDTH = 0.42;
+// A position jump beyond this is a new ball or a court reset, not a step of
+// the rally: the ribbon restarts rather than streaking across the court.
+const TRAIL_JUMP = 2.5;
+// The court's theme (ADR 0032): the bricks wear a machined panel with glowing
+// seams, the floor a station grid, the walls a neon trim, and the backdrop a
+// starfield — the court reads as a station deck, not a void.
+const BRICK_EMISSIVE = 0xff9944;
+const BRICK_EMISSIVE_INTENSITY = 0.45;
+const TRIM_COLOR = 0x33ccee;
+const STAR_COUNT = 160;
+const STAR_SIZE = 0.55;
+// The themed forms' motion: the flame flickers, the plasma pulses, and the
+// magnet's ring spins — each driven by the match tick, so the juice needs no
+// clock of its own.
+const FLAME_FLICKER_RATE = 0.35;
+const PLASMA_PULSE_RATE = 0.25;
+const PLASMA_PULSE_AMPLITUDE = 0.08;
+const MAGNET_SPIN_RATE = 0.05;
 // The replay's ghost ball (ADR 0027): a cool, translucent echo of the ball
 // that left, distinct from the live ball so the playback reads as a replay.
 const REPLAY_GHOST_COLOR = 0x9fc4ff;
@@ -171,6 +195,19 @@ const BUFF_COLORS: Record<BuffKind, number> = {
   fireball: 0xff3322,
 };
 
+/** A kind that wears a themed form (ADR 0032): a power-up kind or a buff
+ * kind — both are gems the court catches, and both wear a mesh shaped like
+ * what they do. */
+type ThemedKind = PowerUpKind | BuffKind;
+
+/** The hue a themed kind wears: a power-up's gem hue, or a buff's own. */
+function themedHue(kind: ThemedKind): number {
+  if (kind in POWERUP_COLORS) {
+    return POWERUP_COLORS[kind as PowerUpKind];
+  }
+  return BUFF_COLORS[kind as BuffKind];
+}
+
 /** The look a paddle wears while its effects run: pure data, so the tests
  * pin it without a scene. */
 export interface PaddleLook {
@@ -281,18 +318,26 @@ export class GameScene {
   readonly leftPaddle: THREE.Mesh;
   readonly rightPaddle: THREE.Mesh;
   readonly balls: THREE.Mesh[] = [];
-  readonly powerUps: THREE.Mesh[] = [];
+  // The power-ups and the buff pickups (ADR 0032): pools of themed slots —
+  // one Group per object, dressed in the mesh its kind wears and rebuilt only
+  // when the kind changes.
+  readonly powerUps: THREE.Group[] = [];
+  readonly buffPickups: THREE.Group[] = [];
   readonly bricks: THREE.Mesh[] = [];
   readonly drips: THREE.Mesh[] = [];
   readonly icicles: THREE.Mesh[] = [];
   readonly fireballs: THREE.Mesh[] = [];
-  readonly buffPickups: THREE.Mesh[] = [];
   readonly leftWall: THREE.Mesh;
   readonly rightWall: THREE.Mesh;
   readonly magnetFields: THREE.Mesh[] = [];
   readonly magnetOrbs: THREE.Mesh[] = [];
-  readonly trail: THREE.Points;
+  // The ball's ribbon trail (ADR 0032): one tapered strip per ball, and the
+  // ghost's ribbon for the replay; the pools grow on demand in sync.
+  readonly trails: THREE.Mesh[] = [];
+  readonly ghostTrail: THREE.Mesh;
   readonly particles: THREE.Points;
+  // The starfield beyond the backdrop (ADR 0032).
+  readonly stars: THREE.Points;
   #ballLight: THREE.PointLight;
   #ballGeometry: THREE.SphereGeometry;
   readonly ghostBall: THREE.Mesh;
@@ -302,10 +347,10 @@ export class GameScene {
   readonly ghostWalls: THREE.Mesh[] = [];
   readonly ghostBalls: THREE.Mesh[] = [];
   readonly ghostBricks: THREE.Mesh[] = [];
-  readonly ghostPowerUps: THREE.Mesh[] = [];
+  readonly ghostPowerUps: THREE.Group[] = [];
   readonly ghostIcicles: THREE.Mesh[] = [];
   readonly ghostFireballs: THREE.Mesh[] = [];
-  readonly ghostBuffPickups: THREE.Mesh[] = [];
+  readonly ghostBuffPickups: THREE.Group[] = [];
   readonly ghostMagnetFields: THREE.Mesh[] = [];
   readonly ghostMagnetOrbs: THREE.Mesh[] = [];
   // The shockwave rings (ADR 0031): one pool, scaled to each moment's area.
@@ -318,10 +363,31 @@ export class GameScene {
   #magnetFieldGeometry: THREE.CircleGeometry;
   #cameraBase: THREE.Vector3;
   #cameraBaseQuat: THREE.Quaternion;
+  // The court's textures (ADR 0032): generated pixels wrapped as data
+  // textures, built once and shared by every material that wears them.
+  #panelTexture: THREE.DataTexture;
+  #seamTexture: THREE.DataTexture;
+  #gridTexture: THREE.DataTexture;
+  #starTexture: THREE.DataTexture;
+  // The themed forms' shared materials (ADR 0032): one per kind per pool —
+  // the live court's and the ghost court's — and the shared geometries.
+  #powerUpMaterials = new Map<ThemedKind, THREE.MeshStandardMaterial>();
+  #ghostPowerUpMaterials = new Map<ThemedKind, THREE.MeshStandardMaterial>();
+  #formGeometries = new Map<string, THREE.BufferGeometry>();
+  // The ribbon trail's history: one path per ball index, restarted wherever
+  // the court reset it.
+  #trailHistory: CourtPoint[][] = [];
 
   constructor(aspect: number) {
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color(0x05050a);
+
+    // The court's textures (ADR 0032): generated pixels wrapped as data
+    // textures, built before the floor and bricks that wear them.
+    this.#panelTexture = this.#dataTexture(panelPixels());
+    this.#seamTexture = this.#dataTexture(seamPixels());
+    this.#gridTexture = this.#dataTexture(gridPixels());
+    this.#starTexture = this.#dataTexture(starPixels());
 
     this.#ballLight = new THREE.PointLight(0x99bbff, 25, 14);
     this.scene.add(this.#ballLight);
@@ -395,9 +461,17 @@ export class GameScene {
     this.rightWall.position.x = COURT_WIDTH - PADDLE_INSET + WALL_BEHIND - COURT_WIDTH / 2;
     this.scene.add(this.leftWall, this.rightWall);
 
-    this.trail = this.#cloud(TRAIL_MAX, TRAIL_SIZE, TRAIL_COLOR);
     this.particles = this.#cloud(PARTICLE_MAX, PARTICLE_SIZE, PARTICLE_COLOR);
-    this.scene.add(this.trail, this.particles);
+    this.scene.add(this.particles);
+
+    // The ball's ribbon trail (ADR 0032): one tapered strip per ball, grown
+    // on demand in sync; the ghost's ribbon for the replay stands ready here.
+    this.ghostTrail = this.#trailMesh();
+    this.scene.add(this.ghostTrail);
+
+    // The starfield beyond the backdrop (ADR 0032).
+    this.stars = this.#starfield();
+    this.scene.add(this.stars);
 
     // The replay's ghost court (ADR 0031): the two paddle echoes and the two
     // wall echoes stand ready; the rest of the pools grow on demand in sync.
@@ -429,9 +503,8 @@ export class GameScene {
     if (playback !== null && replay !== null) {
       this.#hideLive();
       this.#syncReplay(state, playback, replay);
-      this.trail.visible = false;
     } else {
-      this.#syncLive(state, effects);
+      this.#syncLive(state);
       this.#hideGhosts();
     }
 
@@ -467,8 +540,8 @@ export class GameScene {
     }
   }
 
-  /** Place every live object from a snapshot, and lay the ball trail. */
-  #syncLive(state: GameState, effects: Effects): void {
+  /** Place every live object from a snapshot, and lay the ball trails. */
+  #syncLive(state: GameState): void {
     const offsetX = COURT_WIDTH / 2;
     const offsetY = COURT_HEIGHT / 2;
     // The court stands again: a replay that played may have hidden it.
@@ -500,9 +573,7 @@ export class GameScene {
     this.#syncBuffPickups(state, offsetX, offsetY);
     this.#syncWalls(state);
     this.#syncMagnets(state, offsetX, offsetY);
-
-    this.trail.visible = true;
-    this.#fillCloud(this.trail, TRAIL_Z, effects.trail);
+    this.#syncTrails(state);
   }
 
   /** Hide every live moving object: the replay's echoes stand in for them
@@ -535,6 +606,9 @@ export class GameScene {
       mesh.visible = false;
     }
     for (const mesh of this.magnetOrbs) {
+      mesh.visible = false;
+    }
+    for (const mesh of this.trails) {
       mesh.visible = false;
     }
     this.leftWall.visible = false;
@@ -585,11 +659,14 @@ export class GameScene {
     this.#syncGhostFireballs(playback, offsetX, offsetY, fade);
     this.#syncGhostBuffPickups(playback, offsetX, offsetY, fade);
     this.#syncGhostMagnets(state, playback, offsetX, offsetY, fade);
+    // The ghost's ribbon: the path it has traced, in the ghost's cool hue.
+    this.#fillTrail(this.ghostTrail, replay.ghostPath(), REPLAY_GHOST_COLOR);
   }
 
   /** Hide every ghost: no replay is playing, so the live court stands alone. */
   #hideGhosts(): void {
     this.ghostBall.visible = false;
+    this.ghostTrail.visible = false;
     const pools = [
       this.ghostPaddles,
       this.ghostWalls,
@@ -701,7 +778,8 @@ export class GameScene {
     }
   }
 
-  /** One echo per power-up the rally carried, coloured by kind. */
+  /** One themed echo per power-up the rally carried, dressed in the ghost
+   * court's translucent form of its kind. */
   #syncGhostPowerUps(
     playback: PlaybackFrame,
     offsetX: number,
@@ -709,22 +787,16 @@ export class GameScene {
     fade: number,
   ): void {
     while (this.ghostPowerUps.length < playback.powerUps.length) {
-      const mesh = new THREE.Mesh(
-        new THREE.OctahedronGeometry(POWERUP_RADIUS),
-        this.#ghostMaterial(0xffffff, 0xffffff, GHOST_POWERUP_OPACITY),
-      );
-      mesh.castShadow = false;
-      this.ghostPowerUps.push(mesh);
-      this.scene.add(mesh);
+      const slot = new THREE.Group();
+      this.ghostPowerUps.push(slot);
+      this.scene.add(slot);
     }
     playback.powerUps.forEach((powerUp, i) => {
-      const mesh = this.ghostPowerUps[i];
-      mesh.visible = true;
-      mesh.position.set(powerUp.x - offsetX, powerUp.y - offsetY, POWERUP_RADIUS);
-      const material = mesh.material as THREE.MeshStandardMaterial;
-      material.color.setHex(POWERUP_COLORS[powerUp.kind]);
-      material.emissive.setHex(POWERUP_COLORS[powerUp.kind]);
-      material.opacity = GHOST_POWERUP_OPACITY * fade;
+      const slot = this.ghostPowerUps[i];
+      slot.visible = true;
+      slot.position.set(powerUp.x - offsetX, powerUp.y - offsetY, POWERUP_RADIUS);
+      this.#dressSlot(slot, powerUp.kind, true);
+      this.#themedMaterial(powerUp.kind, true).opacity = GHOST_POWERUP_OPACITY * fade;
     });
     for (let i = playback.powerUps.length; i < this.ghostPowerUps.length; i += 1) {
       this.ghostPowerUps[i].visible = false;
@@ -781,7 +853,8 @@ export class GameScene {
     }
   }
 
-  /** One echo per buff pickup waiting on the rally's court, coloured by kind. */
+  /** One themed echo per buff pickup waiting on the rally's court, dressed in
+   * the ghost court's translucent form of its kind. */
   #syncGhostBuffPickups(
     playback: PlaybackFrame,
     offsetX: number,
@@ -789,22 +862,16 @@ export class GameScene {
     fade: number,
   ): void {
     while (this.ghostBuffPickups.length < playback.buffPickups.length) {
-      const mesh = new THREE.Mesh(
-        new THREE.IcosahedronGeometry(BUFF_RADIUS),
-        this.#ghostMaterial(0xffffff, 0xffffff, GHOST_BUFF_OPACITY),
-      );
-      mesh.castShadow = false;
-      this.ghostBuffPickups.push(mesh);
-      this.scene.add(mesh);
+      const slot = new THREE.Group();
+      this.ghostBuffPickups.push(slot);
+      this.scene.add(slot);
     }
     playback.buffPickups.forEach((buff, i) => {
-      const mesh = this.ghostBuffPickups[i];
-      mesh.visible = true;
-      mesh.position.set(buff.x - offsetX, buff.y - offsetY, BUFF_RADIUS);
-      const material = mesh.material as THREE.MeshStandardMaterial;
-      material.color.setHex(BUFF_COLORS[buff.kind]);
-      material.emissive.setHex(BUFF_COLORS[buff.kind]);
-      material.opacity = GHOST_BUFF_OPACITY * fade;
+      const slot = this.ghostBuffPickups[i];
+      slot.visible = true;
+      slot.position.set(buff.x - offsetX, buff.y - offsetY, BUFF_RADIUS);
+      this.#dressSlot(slot, buff.kind, true);
+      this.#themedMaterial(buff.kind, true).opacity = GHOST_BUFF_OPACITY * fade;
     });
     for (let i = playback.buffPickups.length; i < this.ghostBuffPickups.length; i += 1) {
       this.ghostBuffPickups[i].visible = false;
@@ -965,24 +1032,21 @@ export class GameScene {
     }
   }
 
-  /** Place one glowing gem per power-up, coloured by kind (ADR 0013). */
+  /** Place one themed slot per power-up, dressed in the mesh its kind wears
+   * (ADR 0032): the pool of slots grows on demand, and a slot is rebuilt only
+   * when its kind changes. */
   #syncPowerUps(state: GameState, offsetX: number, offsetY: number): void {
     while (this.powerUps.length < state.power_ups.length) {
-      const mesh = new THREE.Mesh(
-        new THREE.OctahedronGeometry(POWERUP_RADIUS),
-        new THREE.MeshStandardMaterial({ roughness: 0.3, metalness: 0.2 }),
-      );
-      this.powerUps.push(mesh);
-      this.scene.add(mesh);
+      const slot = new THREE.Group();
+      this.powerUps.push(slot);
+      this.scene.add(slot);
     }
     state.power_ups.forEach((powerUp, i) => {
-      const mesh = this.powerUps[i];
-      mesh.visible = true;
-      mesh.position.set(powerUp.pos.x - offsetX, powerUp.pos.y - offsetY, POWERUP_RADIUS);
-      const material = mesh.material as THREE.MeshStandardMaterial;
-      material.color.setHex(POWERUP_COLORS[powerUp.kind]);
-      material.emissive.setHex(POWERUP_COLORS[powerUp.kind]);
-      material.emissiveIntensity = POWERUP_EMISSIVE_INTENSITY;
+      const slot = this.powerUps[i];
+      slot.visible = true;
+      slot.position.set(powerUp.pos.x - offsetX, powerUp.pos.y - offsetY, POWERUP_RADIUS);
+      this.#dressSlot(slot, powerUp.kind, false);
+      this.#animateSlot(slot, powerUp.kind, state.tick);
     });
     for (let i = state.power_ups.length; i < this.powerUps.length; i += 1) {
       this.powerUps[i].visible = false;
@@ -999,7 +1063,15 @@ export class GameScene {
     while (this.bricks.length < state.bricks.length) {
       const mesh = new THREE.Mesh(
         this.#brickGeometry,
-        new THREE.MeshStandardMaterial({ roughness: 0.6, metalness: 0.05 }),
+        new THREE.MeshStandardMaterial({
+          color: BRICK_COLOR,
+          map: this.#panelTexture,
+          emissive: BRICK_EMISSIVE,
+          emissiveMap: this.#seamTexture,
+          emissiveIntensity: BRICK_EMISSIVE_INTENSITY,
+          roughness: 0.6,
+          metalness: 0.05,
+        }),
       );
       mesh.castShadow = true;
       this.bricks.push(mesh);
@@ -1011,7 +1083,6 @@ export class GameScene {
       mesh.position.set(brick.pos.x - offsetX, brick.pos.y - offsetY, BRICK_DEPTH / 2);
       mesh.scale.set(brick.width, brick.height, BRICK_DEPTH);
       const material = mesh.material as THREE.MeshStandardMaterial;
-      material.color.setHex(BRICK_COLOR);
       // A ghosting brick is not yet solid: draw it translucent. A solid one is
       // opaque. `transparent` is part of the compiled program's cache key, so a
       // pooled mesh reused from solid to ghost (or back) must bump `needsUpdate`
@@ -1130,31 +1201,25 @@ export class GameScene {
     }
   }
 
-  /** Place one gem per buff pickup waiting on the court (ADR 0020, ADR 0023): a
-   * bankable buff, distinct from a power-up's instant gem by shape, hue, and a
-   * gentle pulse, and wearing its buff's own colour. The pool grows on demand
-   * and hides its surplus. */
+  /** Place one themed slot per buff pickup waiting on the court (ADR 0020,
+   * ADR 0023, ADR 0032): a bankable buff, distinct from a power-up's instant
+   * gem by shape, hue, and a gentle pulse, and wearing its buff's own themed
+   * form. The pool grows on demand and hides its surplus. */
   #syncBuffPickups(state: GameState, offsetX: number, offsetY: number): void {
     while (this.buffPickups.length < state.buff_pickups.length) {
-      const mesh = new THREE.Mesh(
-        new THREE.IcosahedronGeometry(BUFF_RADIUS),
-        new THREE.MeshStandardMaterial({ roughness: 0.3, metalness: 0.2 }),
-      );
-      this.buffPickups.push(mesh);
-      this.scene.add(mesh);
+      const slot = new THREE.Group();
+      this.buffPickups.push(slot);
+      this.scene.add(slot);
     }
     state.buff_pickups.forEach((buff, i) => {
-      const mesh = this.buffPickups[i];
-      mesh.visible = true;
-      mesh.position.set(buff.pos.x - offsetX, buff.pos.y - offsetY, BUFF_RADIUS);
-      const material = mesh.material as THREE.MeshStandardMaterial;
-      material.color.setHex(BUFF_COLORS[buff.kind]);
-      material.emissive.setHex(BUFF_COLORS[buff.kind]);
-      material.emissiveIntensity = POWERUP_EMISSIVE_INTENSITY;
+      const slot = this.buffPickups[i];
+      slot.visible = true;
+      slot.position.set(buff.pos.x - offsetX, buff.pos.y - offsetY, BUFF_RADIUS);
+      this.#dressSlot(slot, buff.kind, false);
       // A banked buff pulses so it reads as "catch me", alive where a power-up
       // stands steady.
       const pulse = 0.5 + 0.5 * Math.sin(state.tick * BUFF_PULSE_RATE);
-      mesh.scale.setScalar(1 + BUFF_PULSE_SPAN * pulse);
+      slot.scale.setScalar(1 + BUFF_PULSE_SPAN * pulse);
     });
     for (let i = state.buff_pickups.length; i < this.buffPickups.length; i += 1) {
       this.buffPickups[i].visible = false;
@@ -1248,6 +1313,357 @@ export class GameScene {
     return field;
   }
 
+  /** Wrap generated pixels as a three.js texture (ADR 0032): RGBA bytes, sRGB
+   * for the colour maps, no mipmaps — the court is viewed from one distance
+   * and the pixels are meant to read crisp. */
+  #dataTexture(pixels: PixelTexture): THREE.DataTexture {
+    const texture = new THREE.DataTexture(pixels.data, pixels.width, pixels.height);
+    texture.colorSpace = THREE.SRGBColorSpace;
+    texture.magFilter = THREE.LinearFilter;
+    texture.minFilter = THREE.LinearFilter;
+    texture.generateMipmaps = false;
+    texture.needsUpdate = true;
+    return texture;
+  }
+
+  /** Dress one slot in the themed form its kind wears (ADR 0032), rebuilding
+   * it only when the kind changes: a pooled slot never wears the wrong form. */
+  #dressSlot(slot: THREE.Group, kind: ThemedKind, ghost: boolean): void {
+    if (slot.userData.kind === kind) {
+      return;
+    }
+    slot.clear();
+    const material = this.#themedMaterial(kind, ghost);
+    for (const mesh of this.#themedForm(kind, material)) {
+      slot.add(mesh);
+    }
+    slot.userData.kind = kind;
+  }
+
+  /** The shared material one kind wears in one pool (ADR 0032): the live
+   * court's gems glow at full strength; the ghost court's are translucent. */
+  #themedMaterial(kind: ThemedKind, ghost: boolean): THREE.MeshStandardMaterial {
+    const cache = ghost ? this.#ghostPowerUpMaterials : this.#powerUpMaterials;
+    let material = cache.get(kind);
+    if (material === undefined) {
+      const hue = themedHue(kind);
+      material = new THREE.MeshStandardMaterial({
+        color: hue,
+        emissive: hue,
+        emissiveIntensity: POWERUP_EMISSIVE_INTENSITY,
+        roughness: 0.3,
+        metalness: 0.2,
+      });
+      if (ghost) {
+        material.transparent = true;
+        material.opacity = GHOST_POWERUP_OPACITY;
+        material.depthWrite = false;
+      }
+      cache.set(kind, material);
+    }
+    return material;
+  }
+
+  /** The themed meshes one kind wears (ADR 0032): a mesh shaped like what the
+   * kind does — a flame for the ball's speed, an icicle for the slow, a hex
+   * plate for the wall — built from the shared geometries. The buff pickups
+   * reuse the power-up forms: the freeze is the icicle, the rapid and the
+   * nitro are darts, the shield is the hex plate, the fireball is the flame. */
+  #themedForm(kind: ThemedKind, material: THREE.MeshStandardMaterial): THREE.Mesh[] {
+    const mesh = (key: string, build: () => THREE.BufferGeometry): THREE.Mesh =>
+      new THREE.Mesh(this.#formGeometry(key, build), material);
+    switch (kind) {
+      case "ball_faster":
+      case "fireball": {
+        // The flame: a teardrop of fire, wide at the base and drawing to a
+        // point — the ball running hot.
+        const flame = mesh(
+          "flame",
+          () =>
+            new THREE.LatheGeometry(
+              [
+                new THREE.Vector2(0.04, -0.45),
+                new THREE.Vector2(0.3, -0.3),
+                new THREE.Vector2(0.36, -0.05),
+                new THREE.Vector2(0.28, 0.2),
+                new THREE.Vector2(0.14, 0.4),
+                new THREE.Vector2(0.02, 0.52),
+              ],
+              12,
+            ),
+        );
+        return [flame];
+      }
+      case "paddle_longer": {
+        // The long bar: the paddle stretched, lying across the court.
+        const bar = mesh("bar-long", () => new THREE.CapsuleGeometry(0.16, 1.3, 4, 10));
+        bar.rotation.z = Math.PI / 2;
+        return [bar];
+      }
+      case "paddle_shorter": {
+        // The stubby bar: the paddle shrunk.
+        const bar = mesh("bar-short", () => new THREE.CapsuleGeometry(0.22, 0.5, 4, 10));
+        bar.rotation.z = Math.PI / 2;
+        return [bar];
+      }
+      case "paddle_faster": {
+        // The dart: an arrow aimed up-court, the speed it brings.
+        const dart = mesh("dart", () => new THREE.ConeGeometry(0.32, 0.8, 4));
+        return [dart];
+      }
+      case "paddle_slower": {
+        // The icicle: a shard pointing down, the slow it brings.
+        const shard = mesh("shard", () => new THREE.ConeGeometry(0.26, 0.9, 6));
+        shard.rotation.z = Math.PI;
+        return [shard];
+      }
+      case "extra_ball": {
+        // The cluster: three balls, the extra it brings.
+        const cluster: THREE.Mesh[] = [];
+        for (const [dx, dy] of [
+          [0, 0.26],
+          [-0.26, -0.18],
+          [0.26, -0.18],
+        ] as const) {
+          const ball = mesh("cluster-ball", () => new THREE.SphereGeometry(0.2, 12, 8));
+          ball.position.set(dx, dy, 0);
+          cluster.push(ball);
+        }
+        return cluster;
+      }
+      case "wall": {
+        // The hex plate: the barrier it raises, facing the camera.
+        const plate = mesh("hex-plate", () => new THREE.CylinderGeometry(0.42, 0.42, 0.16, 6));
+        plate.rotation.x = Math.PI / 2;
+        return [plate];
+      }
+      case "toxic_ball": {
+        // The plasma: a cursed orb, pulsing with its own light.
+        const plasma = mesh("plasma", () => new THREE.IcosahedronGeometry(0.4, 1));
+        return [plasma];
+      }
+      case "magnet_attract":
+      case "magnet_repel": {
+        // The magnet: an orb with a spinning ring, its field's reach.
+        const orb = mesh("magnet-orb", () => new THREE.SphereGeometry(0.28, 16, 12));
+        const ring = mesh("magnet-ring", () => new THREE.TorusGeometry(0.46, 0.05, 8, 28));
+        ring.userData.spin = true;
+        return [orb, ring];
+      }
+      case "controls_reversed": {
+        // The dodecahedron: the jarring shape of controls turned about.
+        const dodeca = mesh("dodeca", () => new THREE.DodecahedronGeometry(0.42));
+        return [dodeca];
+      }
+      case "freeze": {
+        // The freeze is the icicle: a shard pointing down.
+        const shard = mesh("shard", () => new THREE.ConeGeometry(0.26, 0.9, 6));
+        shard.rotation.z = Math.PI;
+        return [shard];
+      }
+      case "rapid":
+      case "nitro": {
+        // The rapid and the nitro are darts: the speed they bring.
+        const dart = mesh("dart", () => new THREE.ConeGeometry(0.32, 0.8, 4));
+        return [dart];
+      }
+      case "shield": {
+        // The shield is the hex plate: the barrier it raises.
+        const plate = mesh("hex-plate", () => new THREE.CylinderGeometry(0.42, 0.42, 0.16, 6));
+        plate.rotation.x = Math.PI / 2;
+        return [plate];
+      }
+    }
+  }
+
+  /** One shared geometry per form key (ADR 0032), built on first wear. */
+  #formGeometry(key: string, build: () => THREE.BufferGeometry): THREE.BufferGeometry {
+    let geometry = this.#formGeometries.get(key);
+    if (geometry === undefined) {
+      geometry = build();
+      this.#formGeometries.set(key, geometry);
+    }
+    return geometry;
+  }
+
+  /** Animate one themed slot's form by the match tick (ADR 0032): the flame
+   * flickers, the plasma pulses, the magnet's ring spins — each driven by the
+   * tick, so the juice needs no clock of its own. The static forms stand
+   * still, and a slot returning to one from an animated form is reset. */
+  #animateSlot(slot: THREE.Group, kind: ThemedKind, tick: number): void {
+    switch (kind) {
+      case "ball_faster":
+      case "fireball": {
+        // The flame flickers: a quick wobble in height and width.
+        const flicker = Math.sin(tick * FLAME_FLICKER_RATE);
+        slot.scale.set(1 + 0.05 * flicker, 1 + 0.1 * flicker, 1 + 0.05 * flicker);
+        break;
+      }
+      case "toxic_ball": {
+        // The plasma pulses: a slow breathe.
+        slot.scale.setScalar(1 + PLASMA_PULSE_AMPLITUDE * Math.sin(tick * PLASMA_PULSE_RATE));
+        break;
+      }
+      case "magnet_attract":
+      case "magnet_repel": {
+        // The ring spins about the orb.
+        for (const child of slot.children) {
+          if (child.userData.spin === true) {
+            child.rotation.z = tick * MAGNET_SPIN_RATE;
+          }
+        }
+        break;
+      }
+      default:
+        slot.scale.setScalar(1);
+    }
+  }
+
+  /** One ball's ribbon trail (ADR 0032): a tapered indexed strip, two
+   * vertices per sample, the tail fading to black — additive blending, so
+   * black is invisible. The draw range trims it to the samples laid. */
+  #trailMesh(): THREE.Mesh {
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute(
+      "position",
+      new THREE.BufferAttribute(new Float32Array(TRAIL_SAMPLES * 2 * 3), 3),
+    );
+    geometry.setAttribute(
+      "color",
+      new THREE.BufferAttribute(new Float32Array(TRAIL_SAMPLES * 2 * 3), 3),
+    );
+    const indices = new Uint16Array((TRAIL_SAMPLES - 1) * 6);
+    for (let i = 0; i < TRAIL_SAMPLES - 1; i += 1) {
+      const a = i * 2;
+      indices.set([a, a + 1, a + 2, a + 1, a + 3, a + 2], i * 6);
+    }
+    geometry.setIndex(new THREE.BufferAttribute(indices, 1));
+    const material = new THREE.MeshBasicMaterial({
+      vertexColors: true,
+      transparent: true,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    const mesh = new THREE.Mesh(geometry, material);
+    mesh.visible = false;
+    // The ribbon's bounds move with the rally; culling it would need bounds
+    // the scene never recomputes.
+    mesh.frustumCulled = false;
+    return mesh;
+  }
+
+  /** Lay one ribbon: the samples' positions offset perpendicular to the
+   * flight, the width tapering to nothing at the tail, the colour fading to
+   * black toward the tail — the ball's end runs in the rally's heat. */
+  #fillTrail(mesh: THREE.Mesh, history: readonly CourtPoint[], color: number): void {
+    const count = history.length;
+    if (count < 2) {
+      mesh.visible = false;
+      return;
+    }
+    const positions = mesh.geometry.getAttribute("position") as THREE.BufferAttribute;
+    const colors = mesh.geometry.getAttribute("color") as THREE.BufferAttribute;
+    const offsetX = COURT_WIDTH / 2;
+    const offsetY = COURT_HEIGHT / 2;
+    const red = ((color >> 16) & 0xff) / 255;
+    const green = ((color >> 8) & 0xff) / 255;
+    const blue = (color & 0xff) / 255;
+    for (let i = 0; i < count; i += 1) {
+      const point = history[i];
+      // The flight's direction at this sample: the central difference,
+      // clamped at the ends; a degenerate step lays the ribbon flat.
+      const before = history[Math.max(0, i - 1)];
+      const after = history[Math.min(count - 1, i + 1)];
+      let dx = after.x - before.x;
+      let dy = after.y - before.y;
+      const length = Math.hypot(dx, dy);
+      if (length < 1e-6) {
+        dx = 1;
+        dy = 0;
+      } else {
+        dx /= length;
+        dy /= length;
+      }
+      // The width tapers to nothing at the tail and runs full at the ball.
+      const taper = i / (count - 1);
+      const half = (TRAIL_WIDTH * taper) / 2;
+      const x = point.x - offsetX;
+      const y = point.y - offsetY;
+      positions.setXYZ(i * 2, x - dy * half, y + dx * half, TRAIL_Z);
+      positions.setXYZ(i * 2 + 1, x + dy * half, y - dx * half, TRAIL_Z);
+      // Additive blending: fading the colour to black fades the ribbon out.
+      colors.setXYZ(i * 2, red * taper, green * taper, blue * taper);
+      colors.setXYZ(i * 2 + 1, red * taper, green * taper, blue * taper);
+    }
+    positions.needsUpdate = true;
+    colors.needsUpdate = true;
+    mesh.geometry.setDrawRange(0, (count - 1) * 6);
+    mesh.visible = true;
+  }
+
+  /** Lay one ribbon trail per ball: the history of its recent positions, its
+   * hue running hot with its speed, restarting wherever the court reset it
+   * (ADR 0032). The pools grow on demand and hide their surplus. */
+  #syncTrails(state: GameState): void {
+    while (this.trails.length < state.balls.length) {
+      const mesh = this.#trailMesh();
+      this.trails.push(mesh);
+      this.scene.add(mesh);
+    }
+    // The history is per ball index: with the field shrinking, the surplus
+    // histories go, so a returning ball never streaks from a stale path.
+    this.#trailHistory.length = state.balls.length;
+    state.balls.forEach((ball, i) => {
+      let history = this.#trailHistory[i];
+      if (history === undefined) {
+        history = [];
+        this.#trailHistory[i] = history;
+      }
+      const last = history[history.length - 1];
+      const gap =
+        last === undefined ? Infinity : Math.hypot(ball.pos.x - last.x, ball.pos.y - last.y);
+      if (gap > TRAIL_JUMP) {
+        // A jump beyond reach is a new ball or a court reset: restart.
+        history.length = 0;
+      }
+      if (history.length === 0 || gap > 0.02) {
+        history.push({ x: ball.pos.x, y: ball.pos.y });
+        if (history.length > TRAIL_SAMPLES) {
+          history.splice(0, history.length - TRAIL_SAMPLES);
+        }
+      }
+      const speed = Math.hypot(ball.vel.x, ball.vel.y);
+      const heat = clamp01((speed - BALL_SPEED) / (MAX_BALL_SPEED - BALL_SPEED));
+      this.#fillTrail(this.trails[i], history, mixColor(HEAT_COLD, HEAT_HOT, heat));
+    });
+    for (let i = state.balls.length; i < this.trails.length; i += 1) {
+      this.trails[i].visible = false;
+    }
+  }
+
+  /** The starfield beyond the backdrop (ADR 0032): a scatter of soft stars
+   * just in front of the backdrop, so the court reads as a station deck in
+   * space and not a void. */
+  #starfield(): THREE.Points {
+    const geometry = new THREE.BufferGeometry();
+    const positions = new Float32Array(STAR_COUNT * 3);
+    for (let i = 0; i < STAR_COUNT; i += 1) {
+      positions[i * 3] = (Math.random() * 2 - 1) * COURT_WIDTH * 1.15;
+      positions[i * 3 + 1] = (Math.random() * 2 - 1) * COURT_HEIGHT * 1.35;
+      positions[i * 3 + 2] = -BACKDROP_DISTANCE + 0.4;
+    }
+    geometry.setAttribute("position", new THREE.BufferAttribute(positions, 3));
+    const material = new THREE.PointsMaterial({
+      size: STAR_SIZE,
+      map: this.#starTexture,
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    });
+    return new THREE.Points(geometry, material);
+  }
+
   #cloud(count: number, size: number, color: number): THREE.Points {
     const geometry = new THREE.BufferGeometry();
     geometry.setAttribute("position", new THREE.BufferAttribute(new Float32Array(count * 3), 3));
@@ -1282,7 +1698,9 @@ export class GameScene {
   #courtFloor(): THREE.Mesh {
     const floor = new THREE.Mesh(
       new THREE.PlaneGeometry(COURT_WIDTH, COURT_HEIGHT),
-      new THREE.MeshStandardMaterial({ color: 0x0c0c14, roughness: 0.95 }),
+      // The grid map carries the deck's colour (ADR 0032); the material's own
+      // colour stays white so the map reads true.
+      new THREE.MeshStandardMaterial({ color: 0xffffff, map: this.#gridTexture, roughness: 0.95 }),
     );
     floor.position.z = -0.05;
     floor.receiveShadow = true;
@@ -1311,11 +1729,22 @@ export class GameScene {
       roughness: 0.7,
       metalness: 0.1,
     });
+    // The trim (ADR 0032): a thin emissive strip along each wall's top edge —
+    // the court's neon rim, the station's lit edge.
+    const trimGeometry = new THREE.BoxGeometry(COURT_WIDTH + 2 * WALL_THICKNESS, 0.12, 0.12);
+    const trimMaterial = new THREE.MeshStandardMaterial({
+      color: TRIM_COLOR,
+      emissive: TRIM_COLOR,
+      emissiveIntensity: 0.9,
+    });
     for (const sign of [-1, 1]) {
       const wall = new THREE.Mesh(geometry, material);
       wall.position.set(0, sign * (COURT_HEIGHT / 2 + WALL_THICKNESS / 2), WALL_HEIGHT / 2);
       wall.castShadow = true;
       group.add(wall);
+      const trim = new THREE.Mesh(trimGeometry, trimMaterial);
+      trim.position.set(0, sign * (COURT_HEIGHT / 2 + WALL_THICKNESS / 2), WALL_HEIGHT);
+      group.add(trim);
     }
     return group;
   }

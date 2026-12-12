@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { Effects, PARTICLE_MAX, RING_MAX, TRAIL_MAX } from "./effects";
+import { Effects, PARTICLE_MAX, RING_MAX } from "./effects";
 import type { GameEvent } from "./events";
 
 const hit: GameEvent = { kind: "paddle-hit", side: "left", at: { x: 1.4, y: 9 } };
@@ -11,22 +11,6 @@ const freezeLanded: GameEvent = { kind: "freeze-landed", side: "right", at: { x:
 const brickBroken: GameEvent = { kind: "brick-broken", at: { x: 16, y: 6.25 } };
 
 describe("Effects", () => {
-  it("ages trail samples out", () => {
-    const effects = new Effects();
-    effects.trackBall(16, 9);
-    expect(effects.trail).toHaveLength(1);
-    effects.update(0.4); // longer than the trail's life
-    expect(effects.trail).toHaveLength(0);
-  });
-
-  it("caps the trail", () => {
-    const effects = new Effects();
-    for (let i = 0; i < TRAIL_MAX + 6; i += 1) {
-      effects.trackBall(i, 9);
-    }
-    expect(effects.trail).toHaveLength(TRAIL_MAX);
-  });
-
   it("bursts particles and shakes on a paddle hit", () => {
     const effects = new Effects();
     effects.fire(hit);

@@ -85,11 +85,6 @@ export class Renderer {
     // played back. The scoring frame is recorded after the fire above, so the
     // replay's path is the rally itself, not the reset that followed it.
     this.#replay.record(state);
-    // Every ball lays its own trail: with several on court (ADR 0013) the
-    // court's motion is the whole court's motion.
-    for (const ball of state.balls) {
-      this.#effects.trackBall(ball.pos.x, ball.pos.y);
-    }
     this.#effects.update(dt);
     this.#replay.update(dt);
     // The playback's broken bricks burst and sound as they shatter: the replay

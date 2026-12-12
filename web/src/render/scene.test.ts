@@ -270,7 +270,7 @@ describe("GameScene", () => {
     expect(scene.drips.every((drip) => !drip.visible)).toBe(true);
   });
 
-  it("places one glowing gem per power-up", () => {
+  it("dresses each power-up in the themed mesh its kind wears", () => {
     const scene = new GameScene(ASPECT);
     scene.sync(
       matchState({
@@ -284,11 +284,39 @@ describe("GameScene", () => {
     expect(scene.powerUps).toHaveLength(2);
     expect(scene.powerUps[0].position.x).toBeCloseTo(12 - COURT_WIDTH / 2);
     expect(scene.powerUps[0].position.y).toBeCloseTo(6 - 9);
-    const material = scene.powerUps[0].material as THREE.MeshStandardMaterial;
+    // The slot wears its kind's form: a child mesh in the kind's hue.
+    expect(scene.powerUps[0].userData.kind).toBe("paddle_longer");
+    const material = (scene.powerUps[0].children[0] as THREE.Mesh)
+      .material as THREE.MeshStandardMaterial;
     expect(material.emissiveIntensity).toBeGreaterThan(0);
-    // The kinds differ: the gems are coloured by kind, so they read at a glance.
-    const other = scene.powerUps[1].material as THREE.MeshStandardMaterial;
-    expect(material.color.getHex()).not.toBe(other.color.getHex());
+    expect(material.color.getHex()).toBe(0x44dd77);
+    // The kinds differ: the forms are coloured by kind, so they read at a
+    // glance.
+    expect(scene.powerUps[1].userData.kind).toBe("toxic_ball");
+    const other = (scene.powerUps[1].children[0] as THREE.Mesh)
+      .material as THREE.MeshStandardMaterial;
+    expect(other.color.getHex()).toBe(0x77ff33);
+  });
+
+  it("rebuilds the slot when its kind changes", () => {
+    const scene = new GameScene(ASPECT);
+    // A cluster wears three balls...
+    scene.sync(
+      matchState({ power_ups: [{ kind: "extra_ball", pos: { x: 12, y: 6 }, ticks: 700 }] }),
+      new Effects(),
+    );
+    const slot = scene.powerUps[0];
+    expect(slot.children).toHaveLength(3);
+    // ...the same slot, a different kind: rebuilt in the new kind's form, the
+    // surplus children gone.
+    scene.sync(
+      matchState({ power_ups: [{ kind: "toxic_ball", pos: { x: 12, y: 6 }, ticks: 700 }] }),
+      new Effects(),
+    );
+    expect(slot.userData.kind).toBe("toxic_ball");
+    expect(slot.children).toHaveLength(1);
+    const material = (slot.children[0] as THREE.Mesh).material as THREE.MeshStandardMaterial;
+    expect(material.color.getHex()).toBe(0x77ff33);
   });
 
   it("places one icy shard per icicle in flight, tipped where it flies", () => {
@@ -344,7 +372,7 @@ describe("GameScene", () => {
     expect(scene.fireballs[1].visible).toBe(false);
   });
 
-  it("places one frost gem per buff pickup, hiding the surplus", () => {
+  it("dresses each buff pickup in its themed mesh, hiding the surplus", () => {
     const scene = new GameScene(ASPECT);
     scene.sync(
       matchState({ buff_pickups: [{ kind: "freeze", pos: { x: 14, y: 8 }, ticks: 700 }] }),
@@ -353,8 +381,12 @@ describe("GameScene", () => {
     expect(scene.buffPickups).toHaveLength(1);
     expect(scene.buffPickups[0].position.x).toBeCloseTo(14 - COURT_WIDTH / 2);
     expect(scene.buffPickups[0].position.y).toBeCloseTo(8 - 9);
-    const material = scene.buffPickups[0].material as THREE.MeshStandardMaterial;
+    // The slot wears the freeze's form: the icicle, in the buff's frost hue.
+    expect(scene.buffPickups[0].userData.kind).toBe("freeze");
+    const material = (scene.buffPickups[0].children[0] as THREE.Mesh)
+      .material as THREE.MeshStandardMaterial;
     expect(material.emissiveIntensity).toBeGreaterThan(0);
+    expect(material.color.getHex()).toBe(0xa8d8f0);
     // A later snapshot with no pickups hides the surplus, never drops it.
     scene.sync(matchState(), new Effects());
     expect(scene.buffPickups).toHaveLength(1);
@@ -618,7 +650,7 @@ describe("GameScene", () => {
     expect(scene.leftPaddle.visible).toBe(false);
     expect(scene.rightPaddle.visible).toBe(false);
     expect(scene.leftWall.visible).toBe(false);
-    expect(scene.trail.visible).toBe(false);
+    expect(scene.ghostTrail.visible).toBe(true);
     // ...and the echoes stand in, at the rally's own paddle heights.
     expect(scene.ghostBall.visible).toBe(true);
     expect(scene.ghostPaddles[0].visible).toBe(true);
@@ -637,7 +669,7 @@ describe("GameScene", () => {
     expect(scene.balls[0].visible).toBe(true);
     expect(scene.leftPaddle.visible).toBe(true);
     expect(scene.rightPaddle.visible).toBe(true);
-    expect(scene.trail.visible).toBe(true);
+    expect(scene.ghostTrail.visible).toBe(false);
     expect(scene.ghostBall.visible).toBe(false);
     expect(scene.ghostPaddles[0].visible).toBe(false);
     expect(scene.ghostPaddles[1].visible).toBe(false);
@@ -668,8 +700,12 @@ describe("GameScene", () => {
     expect(scene.ghostBricks[0].scale.x).toBeCloseTo(1.4);
     expect(scene.ghostPowerUps).toHaveLength(1);
     expect(scene.ghostPowerUps[0].visible).toBe(true);
-    const material = scene.ghostPowerUps[0].material as THREE.MeshStandardMaterial;
+    // The echo wears the toxic ball's translucent plasma form.
+    expect(scene.ghostPowerUps[0].userData.kind).toBe("toxic_ball");
+    const material = (scene.ghostPowerUps[0].children[0] as THREE.Mesh)
+      .material as THREE.MeshStandardMaterial;
     expect(material.color.getHex()).toBe(0x77ff33);
+    expect(material.transparent).toBe(true);
   });
 
   it("draws a shockwave ring per live ring, widening and fading", () => {
@@ -688,14 +724,95 @@ describe("GameScene", () => {
     expect(scene.rings[0].visible).toBe(false);
   });
 
-  it("fills the trail and particle clouds from the effects", () => {
+  it("lays a ribbon trail behind each ball and fills the particle cloud", () => {
     const scene = new GameScene(ASPECT);
     const effects = new Effects();
-    effects.trackBall(16, 9);
-    effects.trackBall(17, 10);
     effects.fire(point);
-    scene.sync(matchState(), effects);
-    expect(scene.trail.geometry.drawRange.count).toBe(2);
+    // Two samples lay a ribbon; one sample hides it.
+    scene.sync(
+      matchState({
+        balls: [{ pos: { x: 16, y: 9 }, vel: { x: 16, y: 0 }, toxic_ticks: 0, spin: 0 }],
+      }),
+      effects,
+    );
+    scene.sync(
+      matchState({
+        balls: [{ pos: { x: 17, y: 9 }, vel: { x: 16, y: 0 }, toxic_ticks: 0, spin: 0 }],
+      }),
+      effects,
+    );
+    expect(scene.trails).toHaveLength(1);
+    expect(scene.trails[0].visible).toBe(true);
+    // One segment of ribbon: two triangles.
+    expect(scene.trails[0].geometry.drawRange.count).toBe(6);
     expect(scene.particles.geometry.drawRange.count).toBeGreaterThan(0);
+  });
+
+  it("restarts the ribbon when the ball jumps beyond reach", () => {
+    const scene = new GameScene(ASPECT);
+    scene.sync(
+      matchState({
+        balls: [{ pos: { x: 16, y: 9 }, vel: { x: 16, y: 0 }, toxic_ticks: 0, spin: 0 }],
+      }),
+      new Effects(),
+    );
+    scene.sync(
+      matchState({
+        balls: [{ pos: { x: 17, y: 9 }, vel: { x: 16, y: 0 }, toxic_ticks: 0, spin: 0 }],
+      }),
+      new Effects(),
+    );
+    expect(scene.trails[0].visible).toBe(true);
+    // A jump beyond the court's reach — a point decided, the ball reset —
+    // restarts the ribbon rather than streaking it across the court.
+    scene.sync(
+      matchState({
+        balls: [{ pos: { x: 2, y: 9 }, vel: { x: 16, y: 0 }, toxic_ticks: 0, spin: 0 }],
+      }),
+      new Effects(),
+    );
+    expect(scene.trails[0].visible).toBe(false);
+  });
+
+  it("traces the ghost's ribbon while the replay plays", () => {
+    const scene = new GameScene(ASPECT);
+    const replay = firedReplay();
+    replay.update(0.5);
+    scene.sync(matchState(), new Effects(), replay);
+    expect(scene.ghostTrail.visible).toBe(true);
+    expect(scene.ghostTrail.geometry.drawRange.count).toBeGreaterThan(0);
+    // Played out, the ribbon retires with the ghosts.
+    replay.update(10);
+    scene.sync(matchState(), new Effects(), replay);
+    expect(scene.ghostTrail.visible).toBe(false);
+  });
+
+  it("wears the panel texture and glowing seams on the bricks", () => {
+    const scene = new GameScene(ASPECT);
+    scene.sync(
+      matchState({
+        bricks: [{ pos: { x: 16, y: 6.25 }, width: 1.4, height: 1.5, ghost_ticks: 0 }],
+      }),
+      new Effects(),
+    );
+    const material = scene.bricks[0].material as THREE.MeshStandardMaterial;
+    expect(material.map).toBeInstanceOf(THREE.DataTexture);
+    expect(material.emissiveMap).toBeInstanceOf(THREE.DataTexture);
+    expect(material.emissive.getHex()).toBe(0xff9944);
+    expect(material.emissiveIntensity).toBeCloseTo(0.45);
+    expect(material.color.getHex()).toBe(0xc0765a);
+  });
+
+  it("scatters a starfield beyond the backdrop", () => {
+    const scene = new GameScene(ASPECT);
+    expect(scene.stars).toBeInstanceOf(THREE.Points);
+    const positions = scene.stars.geometry.getAttribute("position") as THREE.BufferAttribute;
+    expect(positions.count).toBe(160);
+    for (let i = 0; i < positions.count; i += 1) {
+      // Just in front of the backdrop, behind the court.
+      expect(positions.getZ(i)).toBeCloseTo(-6.6);
+    }
+    const material = scene.stars.material as THREE.PointsMaterial;
+    expect(material.map).toBeInstanceOf(THREE.DataTexture);
   });
 });

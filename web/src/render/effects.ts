@@ -1,6 +1,6 @@
 import type { CourtPoint, GameEvent } from "./events";
 
-/** A fading point the scene draws — a trail sample or a particle. */
+/** A fading point the scene draws — a particle. */
 export interface CloudPoint {
   x: number;
   y: number;
@@ -29,10 +29,8 @@ interface Particle extends CloudPoint {
 }
 
 // Juice tuning (rendering-only choices; the sim knows none of this).
-export const TRAIL_MAX = 24;
 export const PARTICLE_MAX = 160;
 export const RING_MAX = 8;
-const TRAIL_LIFE = 0.35;
 const PARTICLE_MIN_LIFE = 0.3;
 const PARTICLE_LIFE_SPAN = 0.25;
 const PADDLE_HIT_COUNT = 14;
@@ -67,8 +65,7 @@ const ICICLE_FIRE_SHAKE = 0.2;
 const FREEZE_SHAKE = 0.5;
 
 /**
- * The juice state: ball trail, event particles, shockwave rings, and screen
- * shake.
+ * The juice state: event particles, shockwave rings, and screen shake.
  *
  * Pure data advanced by an explicit `dt` — no three.js, no clock — so the
  * whole lifecycle is unit-testable; the scene reads it each frame to draw.
@@ -76,25 +73,16 @@ const FREEZE_SHAKE = 0.5;
  * single source of truth, and nothing here needs to replay.
  */
 export class Effects {
-  #trail: CloudPoint[] = [];
   #particles: Particle[] = [];
   #rings: ShockRing[] = [];
   #shake = 0;
-
-  /** Record the ball's position for the trail. */
-  trackBall(x: number, y: number): void {
-    this.#trail.push({ x, y, age: 0, life: TRAIL_LIFE });
-    if (this.#trail.length > TRAIL_MAX) {
-      this.#trail.shift();
-    }
-  }
 
   /** Fire the juice for one derived event. */
   fire(event: GameEvent): void {
     switch (event.kind) {
       case "serve":
         // The serve is heard, not seen: the ball is already centred and the
-        // trail fades naturally during the hold.
+        // ribbon trail restarts with the rally.
         break;
       case "paddle-hit":
         this.#burst(event.at, PADDLE_HIT_COUNT, PADDLE_HIT_SPEED);
@@ -135,13 +123,9 @@ export class Effects {
     }
   }
 
-  /** Age and move the trail, particles, and rings, and decay the shake, by
-   * `dt` seconds. */
+  /** Age and move the particles and rings, and decay the shake, by `dt`
+   * seconds. */
   update(dt: number): void {
-    for (const point of this.#trail) {
-      point.age += dt;
-    }
-    this.#trail = this.#trail.filter((point) => point.age < point.life);
     for (const point of this.#particles) {
       point.age += dt;
       point.x += point.vx * dt;
@@ -153,11 +137,6 @@ export class Effects {
     }
     this.#rings = this.#rings.filter((ring) => ring.age < ring.life);
     this.#shake = Math.max(0, this.#shake - SHAKE_DECAY * dt);
-  }
-
-  /** The trail samples, oldest first. */
-  get trail(): readonly CloudPoint[] {
-    return this.#trail;
   }
 
   /** The live particles. */
