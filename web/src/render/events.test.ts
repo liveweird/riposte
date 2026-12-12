@@ -343,4 +343,94 @@ describe("deriveEvents", () => {
       ),
     ).toEqual([]);
   });
+
+  // --- The shot must strike (ADR 0033): landings and fizzles ---
+
+  it("reports a fireball landing that won the point", () => {
+    // The fireball crossed the target plane and the score moved with it: it
+    // landed. The court rings in fire, and the point's burst rides alongside.
+    const events = deriveEvents(
+      matchState({
+        tick: 100,
+        fireballs: [{ pos: { x: 30, y: 9 }, vel: { x: 120, y: 0 } }],
+        score: { left: 0, right: 0 },
+      }),
+      matchState({
+        tick: 101,
+        fireballs: [],
+        score: { left: 1, right: 0 },
+      }),
+    );
+    expect(events).toEqual([
+      { kind: "fireball-landed", at: { x: COURT_WIDTH - PADDLE_INSET, y: 9 } },
+      { kind: "score", scorer: "left", at: { x: COURT_WIDTH, y: 9 } },
+    ]);
+  });
+
+  it("reports a fireball that dodged into the empty plane as a fizzle", () => {
+    // The fireball crossed the plane but the score did not move: the paddle
+    // was gone, and the shot spent itself on the empty plane.
+    const events = deriveEvents(
+      matchState({
+        tick: 100,
+        fireballs: [{ pos: { x: 30, y: 9 }, vel: { x: 120, y: 0 } }],
+        score: { left: 0, right: 0 },
+      }),
+      matchState({
+        tick: 101,
+        fireballs: [],
+        score: { left: 0, right: 0 },
+      }),
+    );
+    expect(events).toEqual([
+      { kind: "projectile-missed", at: { x: COURT_WIDTH - PADDLE_INSET, y: 9 } },
+    ]);
+  });
+
+  it("reports an icicle that froze nobody as a fizzle", () => {
+    // The icicle crossed the plane but iced no paddle: it spent itself on the
+    // empty plane, a dodge's quiet fizzle.
+    const events = deriveEvents(
+      matchState({
+        tick: 100,
+        icicles: [{ pos: { x: 30, y: 9 }, vel: { x: 120, y: 0 } }],
+        right_paddle: { frozen_ticks: 0 },
+      }),
+      matchState({
+        tick: 101,
+        icicles: [],
+        right_paddle: { frozen_ticks: 0 },
+      }),
+    );
+    expect(events).toEqual([
+      { kind: "projectile-missed", at: { x: COURT_WIDTH - PADDLE_INSET, y: 9 } },
+    ]);
+  });
+
+  it("stays silent for a projectile still in flight", () => {
+    // The shot has not crossed the plane: nothing landed, nothing fizzled.
+    const events = deriveEvents(
+      matchState({ tick: 100, fireballs: [{ pos: { x: 10, y: 9 }, vel: { x: 60, y: 0 } }] }),
+      matchState({ tick: 101, fireballs: [{ pos: { x: 11, y: 9 }, vel: { x: 60, y: 0 } }] }),
+    );
+    expect(events).toEqual([]);
+  });
+
+  it("stays silent for a projectile a point cleared before it arrived", () => {
+    // The fireball was cleared beneath a point, not landed on the plane: the
+    // score burst covers it, and no projectile event fires.
+    const events = deriveEvents(
+      matchState({
+        tick: 100,
+        fireballs: [{ pos: { x: 10, y: 9 }, vel: { x: 60, y: 0 } }],
+        score: { left: 0, right: 0 },
+      }),
+      matchState({
+        tick: 101,
+        fireballs: [],
+        score: { left: 1, right: 0 },
+      }),
+    );
+    expect(events).toEqual([{ kind: "score", scorer: "left", at: { x: COURT_WIDTH, y: 9 } }]);
+  });
 });

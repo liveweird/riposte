@@ -38,7 +38,11 @@ export class AudioEngine {
       return;
     }
     for (const event of events) {
-      this.#schedule(voiceFor(event));
+      const voice = voiceFor(event);
+      if (voice === null) {
+        continue; // silent by design (the fireball landing rides the score)
+      }
+      this.#schedule(voice);
     }
   }
 

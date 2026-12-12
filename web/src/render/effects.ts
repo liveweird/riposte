@@ -47,8 +47,14 @@ const FREEZE_COUNT = 22;
 const FREEZE_SPEED = 11;
 const BRICK_BREAK_COUNT = 12;
 const BRICK_BREAK_SPEED = 7;
+const FIREBALL_COUNT = 24;
+const FIREBALL_SPEED = 12;
+// The fizzle: a spent shot's small, quiet puff — no ring, no shake.
+const FIZZLE_COUNT = 8;
+const FIZZLE_SPEED = 4;
 // The shockwave rings: a point rings the court it left, a broken brick rings
-// tight where it stood, and the ice lands in a wide cold ring.
+// tight where it stood, the ice lands in a wide cold ring, and the fireball
+// detonates in a hot one.
 const SCORE_RING_RADIUS = 5;
 const SCORE_RING_LIFE = 0.6;
 const SCORE_RING_COLOR = 0xffcc66;
@@ -58,11 +64,15 @@ const BRICK_RING_COLOR = 0xe0a184;
 const FREEZE_RING_RADIUS = 2.6;
 const FREEZE_RING_LIFE = 0.5;
 const FREEZE_RING_COLOR = 0xa8d8f0;
+const FIREBALL_RING_RADIUS = 2.7;
+const FIREBALL_RING_LIFE = 0.5;
+const FIREBALL_RING_COLOR = 0xff7733;
 const SHAKE_DECAY = 3.2;
 const PADDLE_HIT_SHAKE = 0.25;
 const SCORE_SHAKE = 1;
 const ICICLE_FIRE_SHAKE = 0.2;
 const FREEZE_SHAKE = 0.5;
+const FIREBALL_SHAKE = 0.55;
 
 /**
  * The juice state: event particles, shockwave rings, and screen shake.
@@ -119,6 +129,19 @@ export class Effects {
         // brick stood. No shake — the rally's rhythm, not its earthquake.
         this.#burst(event.at, BRICK_BREAK_COUNT, BRICK_BREAK_SPEED);
         this.#ring(event.at, BRICK_RING_RADIUS, BRICK_RING_LIFE, BRICK_RING_COLOR);
+        break;
+      case "fireball-landed":
+        // The detonation: a hot burst, a wide fire ring, and a real shake —
+        // the shot that won the point. The particles are one white cloud, so
+        // the fire reads through the ring's color.
+        this.#burst(event.at, FIREBALL_COUNT, FIREBALL_SPEED);
+        this.#ring(event.at, FIREBALL_RING_RADIUS, FIREBALL_RING_LIFE, FIREBALL_RING_COLOR);
+        this.#addShake(FIREBALL_SHAKE);
+        break;
+      case "projectile-missed":
+        // The fizzle: a spent shot's small puff on the empty plane. No ring, no
+        // shake — a dodge is a murmur, not a moment.
+        this.#burst(event.at, FIZZLE_COUNT, FIZZLE_SPEED);
         break;
     }
   }

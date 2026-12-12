@@ -30,15 +30,20 @@ const FREEZE_LAND: Voice = { wave: "triangle", freq: 320, glide: 110, duration: 
 // cracking. Kept ambient and mild (sine, well under the rally's voices) so the
 // bricks' texture never grates, however many fall in a wave.
 const BRICK_BREAK: Voice = { wave: "sine", freq: 300, glide: 160, duration: 0.2, gain: 0.1 };
+// The spent shot: a soft, quiet fizzle as a projectile finds the plane empty.
+// Deliberately the softest voice in the set — a dodge is a murmur.
+const FIZZLE: Voice = { wave: "sine", freq: 260, glide: 180, duration: 0.12, gain: 0.12 };
 
 /**
- * The voice for one derived event.
+ * The voice for one derived event, or `null` when the event is silent.
  *
  * Pure data — the switch is exhaustive, so a new event kind cannot slip
  * through unsounded — and free of the Web Audio API, which keeps the mapping
- * unit-testable; the engine that schedules the voices is the thin shell.
+ * unit-testable; the engine that schedules the voices is the thin shell. A
+ * `null` voice is deliberate: the fireball's landing rides the score chime
+ * (a point is already the loudest moment), so it adds no sound of its own.
  */
-export function voiceFor(event: GameEvent): Voice {
+export function voiceFor(event: GameEvent): Voice | null {
   switch (event.kind) {
     case "serve":
       return SERVE;
@@ -56,5 +61,10 @@ export function voiceFor(event: GameEvent): Voice {
       return FREEZE_LAND;
     case "brick-broken":
       return BRICK_BREAK;
+    case "projectile-missed":
+      return FIZZLE;
+    case "fireball-landed":
+      // Silent: the score chime already carries the moment.
+      return null;
   }
 }

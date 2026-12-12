@@ -12,12 +12,19 @@ const events: GameEvent[] = [
   { kind: "icicle-fired", at: { x: 1, y: 9 } },
   { kind: "freeze-landed", side: "right", at: { x: 31, y: 9 } },
   { kind: "brick-broken", at: { x: 16, y: 6.25 } },
+  { kind: "projectile-missed", at: { x: 1, y: 9 } },
+  { kind: "fireball-landed", at: { x: 31, y: 9 } },
 ];
 
 describe("voiceFor", () => {
-  it("gives every event kind a soundable voice", () => {
+  it("gives every voiced event kind a soundable voice", () => {
     for (const event of events) {
       const voice = voiceFor(event);
+      if (voice === null) {
+        // The one silent kind is the fireball landing; pinned below.
+        expect(event.kind).toBe("fireball-landed");
+        continue;
+      }
       expect(voice.freq).toBeGreaterThan(0);
       expect(voice.duration).toBeGreaterThan(0);
       expect(voice.gain).toBeGreaterThan(0);
@@ -28,11 +35,21 @@ describe("voiceFor", () => {
     }
   });
 
-  it("keeps the event kinds audibly distinct", () => {
+  it("keeps the voiced event kinds audibly distinct", () => {
     // A degenerate mapping (every event the same voice) would pass the sanity
     // pass above, so pin that the kinds differ by frequency.
-    const freqs = new Map(events.map((event) => [event.kind, voiceFor(event).freq]));
-    expect(freqs.size).toBe(8);
-    expect(new Set(freqs.values()).size).toBe(8);
+    const freqs = new Map<string, number>();
+    for (const event of events) {
+      const voice = voiceFor(event);
+      if (voice !== null) {
+        freqs.set(event.kind, voice.freq);
+      }
+    }
+    expect(freqs.size).toBe(9);
+    expect(new Set(freqs.values()).size).toBe(9);
+  });
+
+  it("leaves the fireball landing silent — it rides the score chime", () => {
+    expect(voiceFor({ kind: "fireball-landed", at: { x: 31, y: 9 } })).toBeNull();
   });
 });

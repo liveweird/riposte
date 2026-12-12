@@ -9,6 +9,8 @@ const collect: GameEvent = { kind: "collected", at: { x: 12, y: 6 } };
 const icicleFired: GameEvent = { kind: "icicle-fired", at: { x: 1, y: 9 } };
 const freezeLanded: GameEvent = { kind: "freeze-landed", side: "right", at: { x: 31, y: 9 } };
 const brickBroken: GameEvent = { kind: "brick-broken", at: { x: 16, y: 6.25 } };
+const fireballLanded: GameEvent = { kind: "fireball-landed", at: { x: 31, y: 9 } };
+const projectileMissed: GameEvent = { kind: "projectile-missed", at: { x: 31, y: 9 } };
 
 describe("Effects", () => {
   it("bursts particles and shakes on a paddle hit", () => {
@@ -132,5 +134,34 @@ describe("Effects", () => {
       effects.fire(point);
     }
     expect(effects.rings.length).toBeLessThanOrEqual(RING_MAX);
+  });
+
+  // --- The shot must strike (ADR 0033): the detonation and the fizzle ---
+
+  it("bursts, rings in fire, and shakes the court when a fireball lands", () => {
+    const effects = new Effects();
+    effects.fire(fireballLanded);
+    expect(effects.particles.length).toBeGreaterThan(0);
+    expect(effects.rings).toHaveLength(1);
+    expect(effects.rings[0].x).toBe(fireballLanded.at.x);
+    expect(effects.rings[0].y).toBe(fireballLanded.at.y);
+    expect(effects.shake).toBeGreaterThan(0);
+  });
+
+  it("puffs a small fizzle when a shot spends itself, without ringing or shaking", () => {
+    // A dodge is a murmur: a quiet puff, no ring, no shake.
+    const effects = new Effects();
+    effects.fire(projectileMissed);
+    expect(effects.particles.length).toBeGreaterThan(0);
+    expect(effects.rings).toHaveLength(0);
+    expect(effects.shake).toBe(0);
+  });
+
+  it("puffs the fizzle smaller than the fireball's detonation", () => {
+    const landed = new Effects();
+    landed.fire(fireballLanded);
+    const missed = new Effects();
+    missed.fire(projectileMissed);
+    expect(missed.particles.length).toBeLessThan(landed.particles.length);
   });
 });
