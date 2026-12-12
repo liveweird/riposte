@@ -8,6 +8,20 @@ export interface CloudPoint {
   life: number;
 }
 
+/** An expanding shockwave ring the scene draws — a moment's area highlight:
+ * the point's burst, the brick giving way, the ice landing, each rings the
+ * court where it happened. */
+export interface ShockRing {
+  x: number;
+  y: number;
+  age: number;
+  life: number;
+  /** The ring's final radius, in court units: the area it highlights. */
+  radius: number;
+  /** The ring's hue. */
+  color: number;
+}
+
 /** A particle: a cloud point with a velocity. */
 interface Particle extends CloudPoint {
   vx: number;
@@ -17,6 +31,7 @@ interface Particle extends CloudPoint {
 // Juice tuning (rendering-only choices; the sim knows none of this).
 export const TRAIL_MAX = 24;
 export const PARTICLE_MAX = 160;
+export const RING_MAX = 8;
 const TRAIL_LIFE = 0.35;
 const PARTICLE_MIN_LIFE = 0.3;
 const PARTICLE_LIFE_SPAN = 0.25;
@@ -32,6 +47,19 @@ const ICICLE_FIRE_COUNT = 12;
 const ICICLE_FIRE_SPEED = 8;
 const FREEZE_COUNT = 22;
 const FREEZE_SPEED = 11;
+const BRICK_BREAK_COUNT = 12;
+const BRICK_BREAK_SPEED = 7;
+// The shockwave rings: a point rings the court it left, a broken brick rings
+// tight where it stood, and the ice lands in a wide cold ring.
+const SCORE_RING_RADIUS = 5;
+const SCORE_RING_LIFE = 0.6;
+const SCORE_RING_COLOR = 0xffcc66;
+const BRICK_RING_RADIUS = 1.5;
+const BRICK_RING_LIFE = 0.35;
+const BRICK_RING_COLOR = 0xe0a184;
+const FREEZE_RING_RADIUS = 2.6;
+const FREEZE_RING_LIFE = 0.5;
+const FREEZE_RING_COLOR = 0xa8d8f0;
 const SHAKE_DECAY = 3.2;
 const PADDLE_HIT_SHAKE = 0.25;
 const SCORE_SHAKE = 1;
@@ -39,7 +67,8 @@ const ICICLE_FIRE_SHAKE = 0.2;
 const FREEZE_SHAKE = 0.5;
 
 /**
- * The juice state: ball trail, event particles, and screen shake.
+ * The juice state: ball trail, event particles, shockwave rings, and screen
+ * shake.
  *
  * Pure data advanced by an explicit `dt` — no three.js, no clock — so the
  * whole lifecycle is unit-testable; the scene reads it each frame to draw.
@@ -49,6 +78,7 @@ const FREEZE_SHAKE = 0.5;
 export class Effects {
   #trail: CloudPoint[] = [];
   #particles: Particle[] = [];
+  #rings: ShockRing[] = [];
   #shake = 0;
 
   /** Record the ball's position for the trail. */
@@ -75,6 +105,7 @@ export class Effects {
         break;
       case "score":
         this.#burst(event.at, SCORE_COUNT, SCORE_SPEED);
+        this.#ring(event.at, SCORE_RING_RADIUS, SCORE_RING_LIFE, SCORE_RING_COLOR);
         this.#addShake(SCORE_SHAKE);
         break;
       case "collected":
@@ -89,15 +120,23 @@ export class Effects {
         this.#addShake(ICICLE_FIRE_SHAKE);
         break;
       case "freeze-landed":
-        // The impact: a hard frost burst and a real shake — a paddle locked in
-        // ice is the court's event, not a murmur.
+        // The impact: a hard frost burst, a wide cold ring, and a real shake
+        // — a paddle locked in ice is the court's event, not a murmur.
         this.#burst(event.at, FREEZE_COUNT, FREEZE_SPEED);
+        this.#ring(event.at, FREEZE_RING_RADIUS, FREEZE_RING_LIFE, FREEZE_RING_COLOR);
         this.#addShake(FREEZE_SHAKE);
+        break;
+      case "brick-broken":
+        // The masonry giving way: a tight burst and a small ring where the
+        // brick stood. No shake — the rally's rhythm, not its earthquake.
+        this.#burst(event.at, BRICK_BREAK_COUNT, BRICK_BREAK_SPEED);
+        this.#ring(event.at, BRICK_RING_RADIUS, BRICK_RING_LIFE, BRICK_RING_COLOR);
         break;
     }
   }
 
-  /** Age and move the trail and particles, and decay the shake, by `dt` seconds. */
+  /** Age and move the trail, particles, and rings, and decay the shake, by
+   * `dt` seconds. */
   update(dt: number): void {
     for (const point of this.#trail) {
       point.age += dt;
@@ -109,6 +148,10 @@ export class Effects {
       point.y += point.vy * dt;
     }
     this.#particles = this.#particles.filter((point) => point.age < point.life);
+    for (const ring of this.#rings) {
+      ring.age += dt;
+    }
+    this.#rings = this.#rings.filter((ring) => ring.age < ring.life);
     this.#shake = Math.max(0, this.#shake - SHAKE_DECAY * dt);
   }
 
@@ -120,6 +163,11 @@ export class Effects {
   /** The live particles. */
   get particles(): readonly CloudPoint[] {
     return this.#particles;
+  }
+
+  /** The live shockwave rings. */
+  get rings(): readonly ShockRing[] {
+    return this.#rings;
   }
 
   /** Screen-shake magnitude: 0 (still) to 1 (maximum). */
@@ -146,6 +194,13 @@ export class Effects {
     }
     if (this.#particles.length > PARTICLE_MAX) {
       this.#particles.splice(0, this.#particles.length - PARTICLE_MAX);
+    }
+  }
+
+  #ring(at: CourtPoint, radius: number, life: number, color: number): void {
+    this.#rings.push({ x: at.x, y: at.y, age: 0, life, radius, color });
+    if (this.#rings.length > RING_MAX) {
+      this.#rings.splice(0, this.#rings.length - RING_MAX);
     }
   }
 }

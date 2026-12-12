@@ -603,6 +603,91 @@ describe("GameScene", () => {
     expect(scene.ghostBall.visible).toBe(false);
   });
 
+  // --- The replay takes the court over (ADR 0031) ---
+
+  it("hides the live court and draws the ghosts while a replay plays", () => {
+    const scene = new GameScene(ASPECT);
+    // The live court stands first...
+    scene.sync(matchState(), new Effects());
+    expect(scene.balls[0].visible).toBe(true);
+    // ...then the replay takes it over.
+    const replay = firedReplay();
+    replay.update(0.5);
+    scene.sync(matchState(), new Effects(), replay);
+    expect(scene.balls[0].visible).toBe(false);
+    expect(scene.leftPaddle.visible).toBe(false);
+    expect(scene.rightPaddle.visible).toBe(false);
+    expect(scene.leftWall.visible).toBe(false);
+    expect(scene.trail.visible).toBe(false);
+    // ...and the echoes stand in, at the rally's own paddle heights.
+    expect(scene.ghostBall.visible).toBe(true);
+    expect(scene.ghostPaddles[0].visible).toBe(true);
+    expect(scene.ghostPaddles[1].visible).toBe(true);
+    expect(scene.ghostPaddles[0].position.y).toBeCloseTo(9 - COURT_HEIGHT / 2);
+  });
+
+  it("restores the live court once the replay has played out", () => {
+    const scene = new GameScene(ASPECT);
+    scene.sync(matchState(), new Effects());
+    const replay = firedReplay();
+    replay.update(0.5);
+    scene.sync(matchState(), new Effects(), replay);
+    replay.update(10);
+    scene.sync(matchState(), new Effects(), replay);
+    expect(scene.balls[0].visible).toBe(true);
+    expect(scene.leftPaddle.visible).toBe(true);
+    expect(scene.rightPaddle.visible).toBe(true);
+    expect(scene.trail.visible).toBe(true);
+    expect(scene.ghostBall.visible).toBe(false);
+    expect(scene.ghostPaddles[0].visible).toBe(false);
+    expect(scene.ghostPaddles[1].visible).toBe(false);
+  });
+
+  it("echoes the whole court the replay carried", () => {
+    const scene = new GameScene(ASPECT);
+    const replay = new Replay();
+    for (let i = 0; i < REPLAY_TICKS; i += 1) {
+      replay.record(
+        matchState({
+          tick: i,
+          balls: [
+            { pos: { x: 28 - i * 0.3, y: 9 }, vel: { x: -16, y: 0 }, toxic_ticks: 0, spin: 0 },
+          ],
+          bricks: [{ pos: { x: 16, y: 6.25 }, width: 1.4, height: 1.5, ghost_ticks: 0 }],
+          power_ups: [{ kind: "toxic_ball", pos: { x: 12, y: 6 }, ticks: 700 }],
+        }),
+      );
+    }
+    replay.fire(point);
+    replay.update(0.5);
+    scene.sync(matchState(), new Effects(), replay);
+    // The standing brick and the drifting power-up echo too, at the sizes and
+    // hues the rally carried.
+    expect(scene.ghostBricks).toHaveLength(1);
+    expect(scene.ghostBricks[0].visible).toBe(true);
+    expect(scene.ghostBricks[0].scale.x).toBeCloseTo(1.4);
+    expect(scene.ghostPowerUps).toHaveLength(1);
+    expect(scene.ghostPowerUps[0].visible).toBe(true);
+    const material = scene.ghostPowerUps[0].material as THREE.MeshStandardMaterial;
+    expect(material.color.getHex()).toBe(0x77ff33);
+  });
+
+  it("draws a shockwave ring per live ring, widening and fading", () => {
+    const scene = new GameScene(ASPECT);
+    const effects = new Effects();
+    effects.fire(point);
+    scene.sync(matchState(), effects);
+    expect(scene.rings).toHaveLength(1);
+    expect(scene.rings[0].visible).toBe(true);
+    expect(scene.rings[0].scale.x).toBeGreaterThan(0);
+    const material = scene.rings[0].material as THREE.MeshBasicMaterial;
+    expect(material.opacity).toBeGreaterThan(0);
+    // The ring ages out with the effect, and its mesh hides.
+    effects.update(1);
+    scene.sync(matchState(), effects);
+    expect(scene.rings[0].visible).toBe(false);
+  });
+
   it("fills the trail and particle clouds from the effects", () => {
     const scene = new GameScene(ASPECT);
     const effects = new Effects();

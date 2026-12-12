@@ -288,4 +288,59 @@ describe("deriveEvents", () => {
     );
     expect(events).toEqual([{ kind: "score", scorer: "left", at: { x: COURT_WIDTH, y: 9 } }]);
   });
+
+  // --- The brick giving way (ADR 0031) ---
+
+  it("reports a brick broken by the ball, where it stood", () => {
+    const brick = { pos: { x: 16, y: 6.25 }, width: 1.4, height: 1.5, ghost_ticks: 0 };
+    const events = deriveEvents(
+      matchState({ tick: 100, bricks: [brick] }),
+      matchState({ tick: 101, bricks: [] }),
+    );
+    expect(events).toEqual([{ kind: "brick-broken", at: { x: 16, y: 6.25 } }]);
+  });
+
+  it("reports every brick the tick broke, and stays silent for the one that stands", () => {
+    const broken = { pos: { x: 14, y: 6.25 }, width: 1.4, height: 1.5, ghost_ticks: 0 };
+    const standing = { pos: { x: 18, y: 11.75 }, width: 1.4, height: 1.5, ghost_ticks: 0 };
+    const events = deriveEvents(
+      matchState({ tick: 100, bricks: [broken, standing] }),
+      matchState({ tick: 101, bricks: [standing] }),
+    );
+    expect(events).toEqual([{ kind: "brick-broken", at: { x: 14, y: 6.25 } }]);
+  });
+
+  it("stays silent for a break on the point that decided it", () => {
+    // The point's burst covers the moment, as the power-up court-clear does.
+    const brick = { pos: { x: 16, y: 6.25 }, width: 1.4, height: 1.5, ghost_ticks: 0 };
+    const events = deriveEvents(
+      matchState({
+        tick: 100,
+        bricks: [brick],
+        balls: [{ pos: { x: -0.1, y: 6.25 }, vel: { x: -16, y: 0 }, toxic_ticks: 0, spin: 0 }],
+      }),
+      matchState({
+        tick: 101,
+        bricks: [],
+        balls: [{ pos: { x: 16, y: 9 }, vel: { x: 0, y: 0 }, toxic_ticks: 0, spin: 0 }],
+        score: { left: 1, right: 0 },
+      }),
+    );
+    expect(events).toEqual([{ kind: "score", scorer: "left", at: { x: COURT_WIDTH, y: 6.25 } }]);
+  });
+
+  it("stays silent when the tick has not moved", () => {
+    // A rematch restarts the tick backwards, and a lobby frame is no step at
+    // all: neither is a break, however the field changed between them.
+    const brick = { pos: { x: 16, y: 6.25 }, width: 1.4, height: 1.5, ghost_ticks: 0 };
+    expect(
+      deriveEvents(matchState({ tick: 580, bricks: [brick] }), matchState({ tick: 0, bricks: [] })),
+    ).toEqual([]);
+    expect(
+      deriveEvents(
+        matchState({ tick: 100, bricks: [brick] }),
+        matchState({ tick: 100, bricks: [] }),
+      ),
+    ).toEqual([]);
+  });
 });

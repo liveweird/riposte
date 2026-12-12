@@ -14,7 +14,7 @@ import {
 } from "../constants";
 import type { ActiveEffect, BuffKind, GameState, Paddle, PowerUpKind } from "../protocol";
 import { type CloudPoint, type Effects, PARTICLE_MAX, TRAIL_MAX } from "./effects";
-import type { Replay } from "./replay";
+import type { PlaybackFrame, Replay } from "./replay";
 
 // Scene geometry and camera tuning (rendering-only choices; the sim treats the
 // court as two-dimensional and knows none of this).
@@ -45,6 +45,26 @@ const PARTICLE_Z = 0.5;
 const REPLAY_GHOST_COLOR = 0x9fc4ff;
 const REPLAY_GHOST_EMISSIVE = 0x3a6fd8;
 const REPLAY_GHOST_OPACITY = 0.45;
+// The replay's ghost court (ADR 0031): translucent echoes of every moving
+// object — the paddles, the bricks, the power-ups, the projectiles, the
+// magnets — drawn in place of the live court while a replay plays, and faded
+// out over the same stretch the camera glides home, so the court never snaps.
+const GHOST_PADDLE_OPACITY = 0.4;
+const GHOST_WALL_OPACITY = 0.3;
+const GHOST_BRICK_OPACITY = 0.4;
+// A ghosting brick echoes as an even fainter hint: it was not yet solid.
+const GHOST_BRICK_GHOSTING_OPACITY = 0.18;
+const GHOST_POWERUP_OPACITY = 0.45;
+const GHOST_ICICLE_OPACITY = 0.4;
+const GHOST_FIREBALL_OPACITY = 0.45;
+const GHOST_BUFF_OPACITY = 0.45;
+const GHOST_MAGNET_FIELD_OPACITY = 0.18;
+const GHOST_MAGNET_ORB_OPACITY = 0.5;
+// The shockwave rings (ADR 0031): unit rings the scene scales to each
+// moment's area — the point's burst, the brick giving way, the ice landing.
+const RING_INNER = 0.82;
+const RING_Z = 0.02;
+const RING_OPACITY = 0.85;
 // Power-up rendering (ADR 0013): one colour per kind, so the court reads at a
 // glance — warm hues help, cold and sickly hues are the traps.
 const POWERUP_COLORS: Record<PowerUpKind, number> = {
@@ -276,6 +296,21 @@ export class GameScene {
   #ballLight: THREE.PointLight;
   #ballGeometry: THREE.SphereGeometry;
   readonly ghostBall: THREE.Mesh;
+  // The replay's ghost court (ADR 0031): one pool per echoed object, grown on
+  // demand and hidden when no replay plays, like every other pool here.
+  readonly ghostPaddles: THREE.Mesh[] = [];
+  readonly ghostWalls: THREE.Mesh[] = [];
+  readonly ghostBalls: THREE.Mesh[] = [];
+  readonly ghostBricks: THREE.Mesh[] = [];
+  readonly ghostPowerUps: THREE.Mesh[] = [];
+  readonly ghostIcicles: THREE.Mesh[] = [];
+  readonly ghostFireballs: THREE.Mesh[] = [];
+  readonly ghostBuffPickups: THREE.Mesh[] = [];
+  readonly ghostMagnetFields: THREE.Mesh[] = [];
+  readonly ghostMagnetOrbs: THREE.Mesh[] = [];
+  // The shockwave rings (ADR 0031): one pool, scaled to each moment's area.
+  readonly rings: THREE.Mesh[] = [];
+  #ringGeometry: THREE.RingGeometry;
   #brickGeometry: THREE.BoxGeometry;
   #icicleGeometry: THREE.ConeGeometry;
   #fireballGeometry: THREE.SphereGeometry;
@@ -364,6 +399,16 @@ export class GameScene {
     this.particles = this.#cloud(PARTICLE_MAX, PARTICLE_SIZE, PARTICLE_COLOR);
     this.scene.add(this.trail, this.particles);
 
+    // The replay's ghost court (ADR 0031): the two paddle echoes and the two
+    // wall echoes stand ready; the rest of the pools grow on demand in sync.
+    this.ghostPaddles.push(this.#ghostPaddle(), this.#ghostPaddle());
+    this.ghostWalls.push(this.#ghostWall(), this.#ghostWall());
+    this.ghostWalls[0].position.x = PADDLE_INSET - WALL_BEHIND - COURT_WIDTH / 2;
+    this.ghostWalls[1].position.x = COURT_WIDTH - PADDLE_INSET + WALL_BEHIND - COURT_WIDTH / 2;
+    // One unit ring serves every shockwave; the scene scales it to the
+    // moment's area.
+    this.#ringGeometry = new THREE.RingGeometry(RING_INNER, 1, 48);
+
     this.camera = new THREE.PerspectiveCamera(CAMERA_FOV, aspect, CAMERA_NEAR, CAMERA_FAR);
     this.#cameraBase = new THREE.Vector3(0, -CAMERA_TILT, CAMERA_HEIGHT);
     this.camera.position.copy(this.#cameraBase);
@@ -373,42 +418,25 @@ export class GameScene {
     this.#cameraBaseQuat = this.camera.quaternion.clone();
   }
 
-  /** Place the moving objects from a snapshot and the juice from the effects,
-   * draw the replay's ghost ball, and dress the camera with any point replay
-   * that is playing. */
+  /** Place the moving objects from a snapshot and the juice from the effects.
+   * While a point replay is playing, the live court yields to its echoes
+   * (ADR 0031): the playback draws in their place, and the camera is dressed
+   * with the replay that is playing. */
   sync(state: GameState, effects: Effects, replay: Replay | null = null): void {
-    const offsetX = COURT_WIDTH / 2;
-    const offsetY = COURT_HEIGHT / 2;
-    // The paddle's live height scales the mesh: the renderer draws exactly
-    // what the sim computes, never a tick stale (ADR 0013).
-    this.leftPaddle.position.set(
-      PADDLE_INSET - offsetX,
-      state.left_paddle.y - offsetY,
-      PADDLE_DEPTH / 2,
-    );
-    this.leftPaddle.scale.y = state.left_paddle.height / PADDLE_HEIGHT;
-    this.rightPaddle.position.set(
-      COURT_WIDTH - PADDLE_INSET - offsetX,
-      state.right_paddle.y - offsetY,
-      PADDLE_DEPTH / 2,
-    );
-    this.rightPaddle.scale.y = state.right_paddle.height / PADDLE_HEIGHT;
-    this.#applyPaddleLook(this.leftPaddle, state.left_paddle, state.tick);
-    this.#applyPaddleLook(this.rightPaddle, state.right_paddle, state.tick);
+    // The playback takes the court over while it plays; with no replay
+    // playing, the live court stands and the ghosts hide.
+    const playback = replay?.active ? replay.playback() : null;
+    if (playback !== null && replay !== null) {
+      this.#hideLive();
+      this.#syncReplay(state, playback, replay);
+      this.trail.visible = false;
+    } else {
+      this.#syncLive(state, effects);
+      this.#hideGhosts();
+    }
 
-    this.#syncBalls(state, offsetX, offsetY);
-    this.#syncPowerUps(state, offsetX, offsetY);
-    this.#syncBricks(state, offsetX, offsetY);
-    this.#syncDrips(state, offsetX, offsetY);
-    this.#syncIcicles(state, offsetX, offsetY);
-    this.#syncFireballs(state, offsetX, offsetY);
-    this.#syncBuffPickups(state, offsetX, offsetY);
-    this.#syncWalls(state);
-    this.#syncMagnets(state, offsetX, offsetY);
-    this.#syncGhost(replay, offsetX, offsetY);
-
-    this.#fillCloud(this.trail, TRAIL_Z, effects.trail);
     this.#fillCloud(this.particles, PARTICLE_Z, effects.particles);
+    this.#syncRings(effects);
 
     // The camera: its resting base, plus any point replay that is playing,
     // plus the screen shake. The replay swivels the view (its look-at) and
@@ -439,17 +467,430 @@ export class GameScene {
     }
   }
 
-  /** Place the replay's ghost ball where the playback is, or hide it when no
-   * replay is playing (ADR 0027). The ghost is the ball that left, traced back
-   * as an echo of the rally; the live ball sits at centre awaiting the serve. */
-  #syncGhost(replay: Replay | null, offsetX: number, offsetY: number): void {
-    const ghost = replay?.ghost() ?? null;
-    if (ghost === null) {
-      this.ghostBall.visible = false;
-      return;
+  /** Place every live object from a snapshot, and lay the ball trail. */
+  #syncLive(state: GameState, effects: Effects): void {
+    const offsetX = COURT_WIDTH / 2;
+    const offsetY = COURT_HEIGHT / 2;
+    // The court stands again: a replay that played may have hidden it.
+    this.leftPaddle.visible = true;
+    this.rightPaddle.visible = true;
+    // The paddle's live height scales the mesh: the renderer draws exactly
+    // what the sim computes, never a tick stale (ADR 0013).
+    this.leftPaddle.position.set(
+      PADDLE_INSET - offsetX,
+      state.left_paddle.y - offsetY,
+      PADDLE_DEPTH / 2,
+    );
+    this.leftPaddle.scale.y = state.left_paddle.height / PADDLE_HEIGHT;
+    this.rightPaddle.position.set(
+      COURT_WIDTH - PADDLE_INSET - offsetX,
+      state.right_paddle.y - offsetY,
+      PADDLE_DEPTH / 2,
+    );
+    this.rightPaddle.scale.y = state.right_paddle.height / PADDLE_HEIGHT;
+    this.#applyPaddleLook(this.leftPaddle, state.left_paddle, state.tick);
+    this.#applyPaddleLook(this.rightPaddle, state.right_paddle, state.tick);
+
+    this.#syncBalls(state, offsetX, offsetY);
+    this.#syncPowerUps(state, offsetX, offsetY);
+    this.#syncBricks(state, offsetX, offsetY);
+    this.#syncDrips(state, offsetX, offsetY);
+    this.#syncIcicles(state, offsetX, offsetY);
+    this.#syncFireballs(state, offsetX, offsetY);
+    this.#syncBuffPickups(state, offsetX, offsetY);
+    this.#syncWalls(state);
+    this.#syncMagnets(state, offsetX, offsetY);
+
+    this.trail.visible = true;
+    this.#fillCloud(this.trail, TRAIL_Z, effects.trail);
+  }
+
+  /** Hide every live moving object: the replay's echoes stand in for them
+   * while it plays (ADR 0031). */
+  #hideLive(): void {
+    for (const mesh of this.balls) {
+      mesh.visible = false;
     }
-    this.ghostBall.visible = true;
-    this.ghostBall.position.set(ghost.x - offsetX, ghost.y - offsetY, BALL_HEIGHT);
+    this.leftPaddle.visible = false;
+    this.rightPaddle.visible = false;
+    for (const mesh of this.bricks) {
+      mesh.visible = false;
+    }
+    for (const mesh of this.powerUps) {
+      mesh.visible = false;
+    }
+    for (const mesh of this.drips) {
+      mesh.visible = false;
+    }
+    for (const mesh of this.icicles) {
+      mesh.visible = false;
+    }
+    for (const mesh of this.fireballs) {
+      mesh.visible = false;
+    }
+    for (const mesh of this.buffPickups) {
+      mesh.visible = false;
+    }
+    for (const mesh of this.magnetFields) {
+      mesh.visible = false;
+    }
+    for (const mesh of this.magnetOrbs) {
+      mesh.visible = false;
+    }
+    this.leftWall.visible = false;
+    this.rightWall.visible = false;
+  }
+
+  /** Draw the playback: the ghost ball tracing the ball that left, the ghost
+   * court echoing every other moving object, and the ball light riding the
+   * ghost — the moment plays back in translucent echoes while the live court
+   * waits (ADR 0027, ADR 0031). */
+  #syncReplay(state: GameState, playback: PlaybackFrame, replay: Replay): void {
+    const offsetX = COURT_WIDTH / 2;
+    const offsetY = COURT_HEIGHT / 2;
+    const fade = replay.ghostFade();
+
+    // The paddle echoes, scaled to the heights the rally carried.
+    playback.paddles.forEach((paddle, i) => {
+      const mesh = this.ghostPaddles[i];
+      mesh.visible = true;
+      mesh.position.set(
+        (i === 0 ? PADDLE_INSET : COURT_WIDTH - PADDLE_INSET) - offsetX,
+        paddle.y - offsetY,
+        PADDLE_DEPTH / 2,
+      );
+      mesh.scale.y = paddle.height / PADDLE_HEIGHT;
+      (mesh.material as THREE.MeshStandardMaterial).opacity = GHOST_PADDLE_OPACITY * fade;
+    });
+    // The wall echoes rise exactly where the rally raised them.
+    this.ghostWalls.forEach((wall, i) => {
+      wall.visible = playback.paddles[i].wall;
+      (wall.material as THREE.MeshStandardMaterial).opacity = GHOST_WALL_OPACITY * fade;
+    });
+
+    // The ghost ball: the ball that left, traced back as an echo of the rally.
+    const ghost = replay.ghost();
+    if (ghost !== null) {
+      this.ghostBall.visible = true;
+      this.ghostBall.position.set(ghost.x - offsetX, ghost.y - offsetY, BALL_HEIGHT);
+      (this.ghostBall.material as THREE.MeshStandardMaterial).opacity = REPLAY_GHOST_OPACITY * fade;
+      // The ball light rides the ghost: the playback is lit by its own ball.
+      this.#ballLight.position.set(ghost.x - offsetX, ghost.y - offsetY, BALL_HEIGHT + 1.2);
+    }
+
+    this.#syncGhostBalls(playback, offsetX, offsetY, fade);
+    this.#syncGhostBricks(playback, offsetX, offsetY, fade);
+    this.#syncGhostPowerUps(playback, offsetX, offsetY, fade);
+    this.#syncGhostIcicles(playback, offsetX, offsetY, fade);
+    this.#syncGhostFireballs(playback, offsetX, offsetY, fade);
+    this.#syncGhostBuffPickups(playback, offsetX, offsetY, fade);
+    this.#syncGhostMagnets(state, playback, offsetX, offsetY, fade);
+  }
+
+  /** Hide every ghost: no replay is playing, so the live court stands alone. */
+  #hideGhosts(): void {
+    this.ghostBall.visible = false;
+    const pools = [
+      this.ghostPaddles,
+      this.ghostWalls,
+      this.ghostBalls,
+      this.ghostBricks,
+      this.ghostPowerUps,
+      this.ghostIcicles,
+      this.ghostFireballs,
+      this.ghostBuffPickups,
+      this.ghostMagnetFields,
+      this.ghostMagnetOrbs,
+    ];
+    for (const pool of pools) {
+      for (const mesh of pool) {
+        mesh.visible = false;
+      }
+    }
+  }
+
+  /** A translucent echo material: no shadow, no depth write, so the echoes
+   * layer cleanly over one another. */
+  #ghostMaterial(color: number, emissive: number, opacity: number): THREE.MeshStandardMaterial {
+    return new THREE.MeshStandardMaterial({
+      color,
+      emissive,
+      emissiveIntensity: 0.5,
+      roughness: 0.3,
+      metalness: 0.1,
+      transparent: true,
+      opacity,
+      depthWrite: false,
+    });
+  }
+
+  #ghostPaddle(): THREE.Mesh {
+    const mesh = new THREE.Mesh(
+      new THREE.BoxGeometry(PADDLE_WIDTH, PADDLE_HEIGHT, PADDLE_DEPTH),
+      this.#ghostMaterial(0xdfe8ff, REPLAY_GHOST_EMISSIVE, GHOST_PADDLE_OPACITY),
+    );
+    mesh.visible = false;
+    mesh.castShadow = false;
+    this.scene.add(mesh);
+    return mesh;
+  }
+
+  #ghostWall(): THREE.Mesh {
+    const wall = new THREE.Mesh(
+      new THREE.BoxGeometry(POWERUP_WALL_THICKNESS, COURT_HEIGHT, PADDLE_DEPTH),
+      this.#ghostMaterial(POWERUP_WALL_COLOR, 0x223344, GHOST_WALL_OPACITY),
+    );
+    wall.visible = false;
+    wall.position.z = PADDLE_DEPTH / 2;
+    this.scene.add(wall);
+    return wall;
+  }
+
+  /** One echo per ball the playback carries, except the one the ghost ball
+   * traces; toxic ones echo in their cursed hue. The pools grow on demand and
+   * hide their surplus, as every other pool does. */
+  #syncGhostBalls(playback: PlaybackFrame, offsetX: number, offsetY: number, fade: number): void {
+    while (this.ghostBalls.length < playback.balls.length) {
+      const mesh = new THREE.Mesh(
+        this.#ballGeometry,
+        this.#ghostMaterial(0xffffff, REPLAY_GHOST_EMISSIVE, REPLAY_GHOST_OPACITY),
+      );
+      mesh.castShadow = false;
+      this.ghostBalls.push(mesh);
+      this.scene.add(mesh);
+    }
+    playback.balls.forEach((ball, i) => {
+      const mesh = this.ghostBalls[i];
+      mesh.visible = i !== playback.ghostIndex;
+      if (!mesh.visible) {
+        return;
+      }
+      mesh.position.set(ball.x - offsetX, ball.y - offsetY, BALL_HEIGHT);
+      const material = mesh.material as THREE.MeshStandardMaterial;
+      material.color.setHex(ball.toxic ? TOXIC_COLOR : 0xffffff);
+      material.emissive.setHex(ball.toxic ? TOXIC_EMISSIVE : REPLAY_GHOST_EMISSIVE);
+      material.opacity = REPLAY_GHOST_OPACITY * fade;
+    });
+    for (let i = playback.balls.length; i < this.ghostBalls.length; i += 1) {
+      this.ghostBalls[i].visible = false;
+    }
+  }
+
+  /** One echo per standing brick, scaled to the size the rally carried; a
+   * ghosting brick echoes as an even fainter hint. */
+  #syncGhostBricks(playback: PlaybackFrame, offsetX: number, offsetY: number, fade: number): void {
+    while (this.ghostBricks.length < playback.bricks.length) {
+      const mesh = new THREE.Mesh(
+        this.#brickGeometry,
+        this.#ghostMaterial(BRICK_COLOR, BRICK_COLOR, GHOST_BRICK_OPACITY),
+      );
+      mesh.castShadow = false;
+      this.ghostBricks.push(mesh);
+      this.scene.add(mesh);
+    }
+    playback.bricks.forEach((brick, i) => {
+      const mesh = this.ghostBricks[i];
+      mesh.visible = true;
+      mesh.position.set(brick.x - offsetX, brick.y - offsetY, BRICK_DEPTH / 2);
+      mesh.scale.set(brick.width, brick.height, BRICK_DEPTH);
+      const material = mesh.material as THREE.MeshStandardMaterial;
+      material.opacity = (brick.ghost ? GHOST_BRICK_GHOSTING_OPACITY : GHOST_BRICK_OPACITY) * fade;
+    });
+    for (let i = playback.bricks.length; i < this.ghostBricks.length; i += 1) {
+      this.ghostBricks[i].visible = false;
+    }
+  }
+
+  /** One echo per power-up the rally carried, coloured by kind. */
+  #syncGhostPowerUps(
+    playback: PlaybackFrame,
+    offsetX: number,
+    offsetY: number,
+    fade: number,
+  ): void {
+    while (this.ghostPowerUps.length < playback.powerUps.length) {
+      const mesh = new THREE.Mesh(
+        new THREE.OctahedronGeometry(POWERUP_RADIUS),
+        this.#ghostMaterial(0xffffff, 0xffffff, GHOST_POWERUP_OPACITY),
+      );
+      mesh.castShadow = false;
+      this.ghostPowerUps.push(mesh);
+      this.scene.add(mesh);
+    }
+    playback.powerUps.forEach((powerUp, i) => {
+      const mesh = this.ghostPowerUps[i];
+      mesh.visible = true;
+      mesh.position.set(powerUp.x - offsetX, powerUp.y - offsetY, POWERUP_RADIUS);
+      const material = mesh.material as THREE.MeshStandardMaterial;
+      material.color.setHex(POWERUP_COLORS[powerUp.kind]);
+      material.emissive.setHex(POWERUP_COLORS[powerUp.kind]);
+      material.opacity = GHOST_POWERUP_OPACITY * fade;
+    });
+    for (let i = playback.powerUps.length; i < this.ghostPowerUps.length; i += 1) {
+      this.ghostPowerUps[i].visible = false;
+    }
+  }
+
+  /** One echo per icicle in flight, tipped the way the rally flew it. */
+  #syncGhostIcicles(playback: PlaybackFrame, offsetX: number, offsetY: number, fade: number): void {
+    while (this.ghostIcicles.length < playback.icicles.length) {
+      const mesh = new THREE.Mesh(
+        this.#icicleGeometry,
+        this.#ghostMaterial(ICICLE_COLOR, ICICLE_EMISSIVE, GHOST_ICICLE_OPACITY),
+      );
+      mesh.castShadow = false;
+      this.ghostIcicles.push(mesh);
+      this.scene.add(mesh);
+    }
+    playback.icicles.forEach((icicle, i) => {
+      const mesh = this.ghostIcicles[i];
+      mesh.visible = true;
+      mesh.position.set(icicle.x - offsetX, icicle.y - offsetY, BALL_HEIGHT);
+      mesh.rotation.z = icicle.dir >= 0 ? -Math.PI / 2 : Math.PI / 2;
+      (mesh.material as THREE.MeshStandardMaterial).opacity = GHOST_ICICLE_OPACITY * fade;
+    });
+    for (let i = playback.icicles.length; i < this.ghostIcicles.length; i += 1) {
+      this.ghostIcicles[i].visible = false;
+    }
+  }
+
+  /** One echo per fireball in flight. */
+  #syncGhostFireballs(
+    playback: PlaybackFrame,
+    offsetX: number,
+    offsetY: number,
+    fade: number,
+  ): void {
+    while (this.ghostFireballs.length < playback.fireballs.length) {
+      const mesh = new THREE.Mesh(
+        this.#fireballGeometry,
+        this.#ghostMaterial(FIREBALL_COLOR, FIREBALL_EMISSIVE, GHOST_FIREBALL_OPACITY),
+      );
+      mesh.castShadow = false;
+      this.ghostFireballs.push(mesh);
+      this.scene.add(mesh);
+    }
+    playback.fireballs.forEach((fireball, i) => {
+      const mesh = this.ghostFireballs[i];
+      mesh.visible = true;
+      mesh.position.set(fireball.x - offsetX, fireball.y - offsetY, BALL_HEIGHT);
+      (mesh.material as THREE.MeshStandardMaterial).opacity = GHOST_FIREBALL_OPACITY * fade;
+    });
+    for (let i = playback.fireballs.length; i < this.ghostFireballs.length; i += 1) {
+      this.ghostFireballs[i].visible = false;
+    }
+  }
+
+  /** One echo per buff pickup waiting on the rally's court, coloured by kind. */
+  #syncGhostBuffPickups(
+    playback: PlaybackFrame,
+    offsetX: number,
+    offsetY: number,
+    fade: number,
+  ): void {
+    while (this.ghostBuffPickups.length < playback.buffPickups.length) {
+      const mesh = new THREE.Mesh(
+        new THREE.IcosahedronGeometry(BUFF_RADIUS),
+        this.#ghostMaterial(0xffffff, 0xffffff, GHOST_BUFF_OPACITY),
+      );
+      mesh.castShadow = false;
+      this.ghostBuffPickups.push(mesh);
+      this.scene.add(mesh);
+    }
+    playback.buffPickups.forEach((buff, i) => {
+      const mesh = this.ghostBuffPickups[i];
+      mesh.visible = true;
+      mesh.position.set(buff.x - offsetX, buff.y - offsetY, BUFF_RADIUS);
+      const material = mesh.material as THREE.MeshStandardMaterial;
+      material.color.setHex(BUFF_COLORS[buff.kind]);
+      material.emissive.setHex(BUFF_COLORS[buff.kind]);
+      material.opacity = GHOST_BUFF_OPACITY * fade;
+    });
+    for (let i = playback.buffPickups.length; i < this.ghostBuffPickups.length; i += 1) {
+      this.ghostBuffPickups[i].visible = false;
+    }
+  }
+
+  /** One echo per deployed magnet: the field disc scaled to the config's
+   * reach and the orb at its centre, coloured by polarity. */
+  #syncGhostMagnets(
+    state: GameState,
+    playback: PlaybackFrame,
+    offsetX: number,
+    offsetY: number,
+    fade: number,
+  ): void {
+    while (this.ghostMagnetFields.length < playback.magnets.length) {
+      const field = this.#magnetField();
+      const orb = new THREE.Mesh(
+        this.#magnetOrbGeometry,
+        this.#ghostMaterial(
+          POWERUP_COLORS.magnet_attract,
+          POWERUP_COLORS.magnet_attract,
+          GHOST_MAGNET_ORB_OPACITY,
+        ),
+      );
+      orb.visible = false;
+      this.ghostMagnetFields.push(field);
+      this.ghostMagnetOrbs.push(orb);
+      this.scene.add(field, orb);
+    }
+    playback.magnets.forEach((magnet, i) => {
+      const hue = magnet.attracting ? POWERUP_COLORS.magnet_attract : POWERUP_COLORS.magnet_repel;
+      const field = this.ghostMagnetFields[i];
+      field.visible = true;
+      field.position.set(magnet.x - offsetX, magnet.y - offsetY, PADDLE_DEPTH / 2);
+      field.scale.setScalar(state.config.magnet_range / MAGNET_RANGE);
+      const material = field.material as THREE.MeshBasicMaterial;
+      material.color.setHex(hue);
+      material.opacity = GHOST_MAGNET_FIELD_OPACITY * fade;
+      const orb = this.ghostMagnetOrbs[i];
+      orb.visible = true;
+      orb.position.set(magnet.x - offsetX, magnet.y - offsetY, BALL_HEIGHT);
+      const orbMaterial = orb.material as THREE.MeshStandardMaterial;
+      orbMaterial.color.setHex(hue);
+      orbMaterial.emissive.setHex(hue);
+      orbMaterial.opacity = GHOST_MAGNET_ORB_OPACITY * fade;
+    });
+    for (let i = playback.magnets.length; i < this.ghostMagnetFields.length; i += 1) {
+      this.ghostMagnetFields[i].visible = false;
+      this.ghostMagnetOrbs[i].visible = false;
+    }
+  }
+
+  /** Draw one expanding, fading ring per live shockwave: the moment's area
+   * highlighted where it happened (ADR 0031). The ring widens on an ease-out
+   * and its colour fades to nothing, so every ring retires on its own. */
+  #syncRings(effects: Effects): void {
+    while (this.rings.length < effects.rings.length) {
+      const mesh = new THREE.Mesh(
+        this.#ringGeometry,
+        new THREE.MeshBasicMaterial({
+          transparent: true,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+          side: THREE.DoubleSide,
+        }),
+      );
+      mesh.visible = false;
+      this.rings.push(mesh);
+      this.scene.add(mesh);
+    }
+    effects.rings.forEach((ring, i) => {
+      const mesh = this.rings[i];
+      mesh.visible = true;
+      const progress = Math.min(1, ring.age / ring.life);
+      // The ring widens fast and settles: an ease-out over its life.
+      const radius = ring.radius * (1 - (1 - progress) ** 3);
+      mesh.position.set(ring.x - COURT_WIDTH / 2, ring.y - COURT_HEIGHT / 2, RING_Z);
+      mesh.scale.setScalar(Math.max(0.001, radius));
+      const material = mesh.material as THREE.MeshBasicMaterial;
+      material.color.setHex(ring.color);
+      material.opacity = (1 - progress) * RING_OPACITY;
+    });
+    for (let i = effects.rings.length; i < this.rings.length; i += 1) {
+      this.rings[i].visible = false;
+    }
   }
 
   /** Dress one paddle in the look its effects and freeze earn, from the pure

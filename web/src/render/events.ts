@@ -38,6 +38,12 @@ export interface CourtPoint {
  * predecessor in reach was fired this tick, and a paddle whose `frozen_ticks`
  * leaves rest was just iced where it stands.
  *
+ * Bricks (ADR 0018) never move, so the diff is exact: one that stood in the
+ * previous snapshot and is gone from this one was broken by the ball — but
+ * only when the tick advanced (a rematch restarts it backwards) and no point
+ * was decided (the score burst covers a break on the scoring tick, as the
+ * power-up diff's court-clear stays silent).
+ *
  * Two documented limitations: a wall bounce on the same tick as a point goes
  * unreported — the point's velocity reset overwrites the bounce's signature —
  * and the score burst covers the moment anyway; and a rebound off a
@@ -51,7 +57,8 @@ export type GameEvent =
   | { kind: "score"; scorer: Side; at: CourtPoint }
   | { kind: "collected"; at: CourtPoint }
   | { kind: "icicle-fired"; at: CourtPoint }
-  | { kind: "freeze-landed"; side: Side; at: CourtPoint };
+  | { kind: "freeze-landed"; side: Side; at: CourtPoint }
+  | { kind: "brick-broken"; at: CourtPoint };
 
 /** Derive the juice triggers separating two consecutive snapshots. */
 export function deriveEvents(previous: GameState, current: GameState): GameEvent[] {
@@ -167,6 +174,23 @@ export function deriveEvents(previous: GameState, current: GameState): GameEvent
         events.push({ kind: "collected", at: { x: powerUp.pos.x, y: powerUp.pos.y } });
       }
     });
+  }
+
+  // A brick that stood and is now gone was broken by the ball (ADR 0018):
+  // bricks never move, so the diff is exact. The tick must have advanced — a
+  // rematch restarts it backwards, and a lobby frame is no step at all — and
+  // the point's burst covers a break on the scoring tick, as the power-up
+  // diff's court-clear stays silent.
+  if (current.tick > previous.tick && !scored) {
+    for (const brick of previous.bricks) {
+      const standing = current.bricks.some(
+        (other) =>
+          Math.abs(other.pos.x - brick.pos.x) < 1e-6 && Math.abs(other.pos.y - brick.pos.y) < 1e-6,
+      );
+      if (!standing) {
+        events.push({ kind: "brick-broken", at: { x: brick.pos.x, y: brick.pos.y } });
+      }
+    }
   }
 
   return events;

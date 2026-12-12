@@ -92,6 +92,16 @@ export class Renderer {
     }
     this.#effects.update(dt);
     this.#replay.update(dt);
+    // The playback's broken bricks burst and sound as they shatter: the replay
+    // is the moment back, destruction included (ADR 0031).
+    const breaks = this.#replay.drainBreaks();
+    if (breaks.length > 0) {
+      const events = breaks.map((at) => ({ kind: "brick-broken" as const, at }));
+      for (const event of events) {
+        this.#effects.fire(event);
+      }
+      this.#onEvents?.(events);
+    }
 
     this.#scene.sync(state, this.#effects, this.#replay);
     this.#gl.render(this.#scene.scene, this.#scene.camera);

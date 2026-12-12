@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { Effects, PARTICLE_MAX, TRAIL_MAX } from "./effects";
+import { Effects, PARTICLE_MAX, RING_MAX, TRAIL_MAX } from "./effects";
 import type { GameEvent } from "./events";
 
 const hit: GameEvent = { kind: "paddle-hit", side: "left", at: { x: 1.4, y: 9 } };
@@ -8,6 +8,7 @@ const point: GameEvent = { kind: "score", scorer: "right", at: { x: 0, y: 9 } };
 const collect: GameEvent = { kind: "collected", at: { x: 12, y: 6 } };
 const icicleFired: GameEvent = { kind: "icicle-fired", at: { x: 1, y: 9 } };
 const freezeLanded: GameEvent = { kind: "freeze-landed", side: "right", at: { x: 31, y: 9 } };
+const brickBroken: GameEvent = { kind: "brick-broken", at: { x: 16, y: 6.25 } };
 
 describe("Effects", () => {
   it("ages trail samples out", () => {
@@ -95,5 +96,57 @@ describe("Effects", () => {
     launch.fire(icicleFired);
     expect(freeze.particles.length).toBeGreaterThan(0);
     expect(freeze.shake).toBeGreaterThan(launch.shake);
+  });
+
+  // --- The shockwave rings (ADR 0031) ---
+
+  it("rings the court where a point was decided", () => {
+    const effects = new Effects();
+    effects.fire(point);
+    expect(effects.rings).toHaveLength(1);
+    expect(effects.rings[0].x).toBe(point.at.x);
+    expect(effects.rings[0].y).toBe(point.at.y);
+    expect(effects.rings[0].radius).toBeGreaterThan(0);
+  });
+
+  it("bursts and rings where a brick breaks, without shaking the court", () => {
+    // The rally's rhythm, not its earthquake: the break is seen, not felt.
+    const effects = new Effects();
+    effects.fire(brickBroken);
+    expect(effects.particles.length).toBeGreaterThan(0);
+    expect(effects.rings).toHaveLength(1);
+    expect(effects.rings[0].x).toBe(brickBroken.at.x);
+    expect(effects.shake).toBe(0);
+  });
+
+  it("rings the point wider than the brick it covers", () => {
+    const score = new Effects();
+    score.fire(point);
+    const brick = new Effects();
+    brick.fire(brickBroken);
+    expect(score.rings[0].radius).toBeGreaterThan(brick.rings[0].radius);
+  });
+
+  it("rings a cold ring where the freeze lands", () => {
+    const effects = new Effects();
+    effects.fire(freezeLanded);
+    expect(effects.rings).toHaveLength(1);
+    expect(effects.rings[0].x).toBe(freezeLanded.at.x);
+  });
+
+  it("ages rings out", () => {
+    const effects = new Effects();
+    effects.fire(point);
+    expect(effects.rings).toHaveLength(1);
+    effects.update(1); // every life is far shorter
+    expect(effects.rings).toHaveLength(0);
+  });
+
+  it("caps the ring pool", () => {
+    const effects = new Effects();
+    for (let i = 0; i < 20; i += 1) {
+      effects.fire(point);
+    }
+    expect(effects.rings.length).toBeLessThanOrEqual(RING_MAX);
   });
 });

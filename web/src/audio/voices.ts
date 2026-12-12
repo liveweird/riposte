@@ -26,6 +26,9 @@ const COLLECT: Voice = { wave: "sine", freq: 440, glide: 880, duration: 0.12, ga
 const ICICLE_FIRE: Voice = { wave: "sine", freq: 1100, glide: 1700, duration: 0.1, gain: 0.3 };
 // The freeze landing: a cold descending crack — the paddle icing over.
 const FREEZE_LAND: Voice = { wave: "triangle", freq: 320, glide: 110, duration: 0.28, gain: 0.45 };
+// The brick giving way: a quick descending crack — masonry breaking, sharper
+// than a wall bounce and shorter than the freeze it resembles.
+const BRICK_BREAK: Voice = { wave: "square", freq: 760, glide: 220, duration: 0.09, gain: 0.35 };
 
 /**
  * The voice for one derived event.
@@ -50,5 +53,7 @@ export function voiceFor(event: GameEvent): Voice {
       return ICICLE_FIRE;
     case "freeze-landed":
       return FREEZE_LAND;
+    case "brick-broken":
+      return BRICK_BREAK;
   }
 }
