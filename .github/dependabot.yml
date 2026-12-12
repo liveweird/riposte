@@ -1,0 +1,46 @@
+# Weekly dependency bumps, grouped so one PR per ecosystem per week carries the minor/patch set
+# and majors arrive alone (a major deserves its own review).
+version: 2
+updates:
+  # cargo: the workspace's direct dependencies (serde, ts-rs, axum, tokio, wasm-bindgen, ...).
+  # The wasm-bindgen CLI is derived from Cargo.lock by both CI and web/Dockerfile, so a
+  # wasm-bindgen bump needs no second pin moved. A ts-rs bump can change the generated
+  # TypeScript contract (web/src/protocol.ts): the CI contract-drift check fails until
+  # `make contract` is re-run and committed on the branch.
+  - package-ecosystem: cargo
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      cargo-minor-patch:
+        update-types: [minor, patch]
+
+  # npm: the web client. three/@types/three are 0.x, where the minor line carries breaking
+  # API changes — keep them out of the grouped PR so they arrive for review on their own.
+  - package-ecosystem: npm
+    directory: /web
+    schedule:
+      interval: weekly
+    groups:
+      web-minor-patch:
+        update-types: [minor, patch]
+        exclude-patterns: ["three", "@types/three"]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+
+  # docker: the server image (rust build stage, debian runtime) and the web image (rust wasm
+  # stage, node build stage, nginx runtime). compose.yaml and deploy/k8s reference only
+  # images built from this repo, so there is nothing external for a docker-compose entry
+  # to bump.
+  - package-ecosystem: docker
+    directories: ["/", "/web"]
+    schedule:
+      interval: weekly
+    ignore:
+      # Node 26 line: ci.yml pins the same major for the e2e smoke test, so a node major is
+      # a coordinated Dockerfile + ci.yml change, not a Dependabot bump.
+      - dependency-name: "node"
+        update-types: ["version-update:semver-major"]
