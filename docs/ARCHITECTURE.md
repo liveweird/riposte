@@ -237,3 +237,18 @@ the core to fixed-point integers — the public contract and API stay the same.
   flight math, so the CPU aims at the flight the ball actually flies — the
   field and the wall are no longer blind spots in the opponent
   ([ADR 0030](./adr/0030-the-cpu-learns-the-court.md)).
+- **24 — the replay plays the whole court:** done — the playback records the
+  whole court — both paddles, the standing bricks and their ghosting, the
+  power-ups adrift, the icicles and fireballs in flight — and while it plays
+  the live court yields to its echoes, so the moment replays as the whole
+  court did it, destruction included
+  ([ADR 0031](./adr/0031-the-replay-plays-the-whole-court.md)).
+- **25 — the court wears a theme:** done — generated textures dress the court
+  as a station deck in space and every kind wears a mesh shaped like what it
+  does; the trail becomes a ribbon, and the sim and the contract are untouched
+  ([ADR 0032](./adr/0032-the-court-wears-a-theme.md)).
+- **26 — the shot must strike:** done — the icicle and the fireball take
+  effect only if the paddle they are bound for is actually in their path; a
+  dodge beats the shot and spends it on the empty plane, and the court rings
+  the landing or fizzles the miss
+  ([ADR 0033](./adr/0033-the-shot-must-strike.md)).

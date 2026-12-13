@@ -1,6 +1,9 @@
 # ADR 0020 — The action button and usable buffs: the court hands you ice
 
-- **Status:** Accepted
+- **Status:** Accepted (amended by [ADR 0033](0033-the-shot-must-strike.md):
+  the icicle takes effect only if the far paddle is actually in its path — a
+  dodge beats the shot instead of freezing whoever was aimed at; the bank, the
+  spend, and the freeze itself are unchanged)
 - **Date:** 2026-12-08
 - **Deciders:** sebastian + assistant
 

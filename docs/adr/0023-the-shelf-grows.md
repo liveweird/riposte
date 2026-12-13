@@ -1,6 +1,9 @@
 # ADR 0023 — The shelf grows: rapid, shield, nitro, and fireball join the bank
 
-- **Status:** Accepted
+- **Status:** Accepted (amended by [ADR 0033](0033-the-shot-must-strike.md):
+  the fireball wins the point only if the far paddle is actually in its path —
+  a fireball that crosses an empty plane wins nothing and spends itself; the
+  shelf, the spend, and the fireball itself are unchanged)
 - **Date:** 2026-12-08
 - **Deciders:** sebastian + assistant
 
