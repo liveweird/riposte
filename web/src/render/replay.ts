@@ -102,6 +102,10 @@ export interface RecordedBuff {
  * interpolated between the recorded frames; the rest stands as recorded, slow
  * enough that a frame's step is imperceptible. */
 export interface PlaybackFrame {
+  /** The tick of the frame the cursor sits on: the court stands as this frame
+   * recorded it, and the drift's tumble turns by it, so the echoes drift as
+   * the rally's gems did. */
+  tick: number;
   balls: RecordedBall[];
   /** The index in {@link PlaybackFrame.balls} of the ball the ghost ball
    * traces, or -1 when no ghost is playing. */
@@ -486,6 +490,7 @@ export class Replay {
     });
 
     return {
+      tick: from.tick,
       balls,
       ghostIndex,
       paddles,

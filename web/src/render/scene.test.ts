@@ -319,6 +319,32 @@ describe("GameScene", () => {
     expect(material.color.getHex()).toBe(0x77ff33);
   });
 
+  it("turns each drifting power-up's slow tumble by the match tick", () => {
+    const scene = new GameScene(ASPECT);
+    scene.sync(
+      matchState({
+        tick: 60,
+        power_ups: [{ kind: "toxic_ball", pos: { x: 12, y: 6 }, ticks: 700 }],
+      }),
+      new Effects(),
+    );
+    const slot = scene.powerUps[0];
+    // The tumble turns about every axis: no still gem, no single-axis spin.
+    expect(slot.rotation.x).not.toBe(0);
+    expect(slot.rotation.y).not.toBe(0);
+    expect(slot.rotation.z).not.toBe(0);
+    // The tumble is the tick's: a later tick has turned the gem further.
+    const turned = slot.rotation.y;
+    scene.sync(
+      matchState({
+        tick: 120,
+        power_ups: [{ kind: "toxic_ball", pos: { x: 12, y: 6 }, ticks: 700 }],
+      }),
+      new Effects(),
+    );
+    expect(scene.powerUps[0].rotation.y).not.toBe(turned);
+  });
+
   it("places one icy shard per icicle in flight, tipped where it flies", () => {
     const scene = new GameScene(ASPECT);
     scene.sync(
@@ -706,6 +732,31 @@ describe("GameScene", () => {
       .material as THREE.MeshStandardMaterial;
     expect(material.color.getHex()).toBe(0x77ff33);
     expect(material.transparent).toBe(true);
+  });
+
+  it("turns the echoes' tumble by the recorded tick", () => {
+    const scene = new GameScene(ASPECT);
+    const replay = new Replay();
+    for (let i = 0; i < REPLAY_TICKS; i += 1) {
+      replay.record(
+        matchState({
+          tick: i,
+          balls: [
+            { pos: { x: 28 - i * 0.3, y: 9 }, vel: { x: -16, y: 0 }, toxic_ticks: 0, spin: 0 },
+          ],
+          power_ups: [{ kind: "toxic_ball", pos: { x: 12, y: 6 }, ticks: 700 }],
+        }),
+      );
+    }
+    replay.fire(point);
+    replay.update(0.5);
+    scene.sync(matchState(), new Effects(), replay);
+    // The echo drifts turned like the rally's gem: about every axis, by the
+    // recorded tick the cursor sits on.
+    const slot = scene.ghostPowerUps[0];
+    expect(slot.rotation.x).not.toBe(0);
+    expect(slot.rotation.y).not.toBe(0);
+    expect(slot.rotation.z).not.toBe(0);
   });
 
   it("draws a shockwave ring per live ring, widening and fading", () => {

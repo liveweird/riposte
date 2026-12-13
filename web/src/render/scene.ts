@@ -57,13 +57,17 @@ const BRICK_EMISSIVE_INTENSITY = 0.45;
 const TRIM_COLOR = 0x33ccee;
 const STAR_COUNT = 160;
 const STAR_SIZE = 0.55;
-// The themed forms' motion: the flame flickers, the plasma pulses, and the
-// magnet's ring spins — each driven by the match tick, so the juice needs no
-// clock of its own.
+// The themed forms' motion: every drifting form turns a slow tumble about its
+// axes, the flame flickers, the plasma pulses, and the magnet's ring spins —
+// each driven by the match tick, so the juice needs no clock of its own.
 const FLAME_FLICKER_RATE = 0.35;
 const PLASMA_PULSE_RATE = 0.25;
 const PLASMA_PULSE_AMPLITUDE = 0.08;
 const MAGNET_SPIN_RATE = 0.05;
+// The drift's tumble: one unhurried rate, turned at three mutually
+// incommensurate rates per axis, so a drifting gem never reads as a
+// single-axis spin and its pose never visibly repeats.
+const POWERUP_SPIN_RATE = 0.02;
 // The replay's ghost ball (ADR 0027): a cool, translucent echo of the ball
 // that left, distinct from the live ball so the playback reads as a replay.
 const REPLAY_GHOST_COLOR = 0x9fc4ff;
@@ -206,6 +210,18 @@ function themedHue(kind: ThemedKind): number {
     return POWERUP_COLORS[kind as PowerUpKind];
   }
   return BUFF_COLORS[kind as BuffKind];
+}
+
+/** Turn a themed slot into its drift's tumble: three unhurried, mutually
+ * incommensurate rates about the axes, so the drift never reads as a
+ * single-axis spin and the pose never visibly repeats. Pure — the tick in,
+ * the turn out — so the live court and the replay's echoes turn alike. */
+function tumble(slot: THREE.Object3D, tick: number): void {
+  slot.rotation.set(
+    tick * POWERUP_SPIN_RATE * 0.7,
+    tick * POWERUP_SPIN_RATE,
+    tick * POWERUP_SPIN_RATE * 1.3,
+  );
 }
 
 /** The look a paddle wears while its effects run: pure data, so the tests
@@ -779,7 +795,8 @@ export class GameScene {
   }
 
   /** One themed echo per power-up the rally carried, dressed in the ghost
-   * court's translucent form of its kind. */
+   * court's translucent form of its kind and turned by the recorded tick's
+   * tumble, so the echo drifts as the rally's gem did. */
   #syncGhostPowerUps(
     playback: PlaybackFrame,
     offsetX: number,
@@ -796,6 +813,7 @@ export class GameScene {
       slot.visible = true;
       slot.position.set(powerUp.x - offsetX, powerUp.y - offsetY, POWERUP_RADIUS);
       this.#dressSlot(slot, powerUp.kind, true);
+      tumble(slot, playback.tick);
       this.#themedMaterial(powerUp.kind, true).opacity = GHOST_POWERUP_OPACITY * fade;
     });
     for (let i = playback.powerUps.length; i < this.ghostPowerUps.length; i += 1) {
@@ -1486,11 +1504,13 @@ export class GameScene {
     return geometry;
   }
 
-  /** Animate one themed slot's form by the match tick (ADR 0032): the flame
-   * flickers, the plasma pulses, the magnet's ring spins — each driven by the
-   * tick, so the juice needs no clock of its own. The static forms stand
-   * still, and a slot returning to one from an animated form is reset. */
+  /** Animate one themed slot's form by the match tick (ADR 0032): every form
+   * turns the drift's tumble about its axes, the flame flickers, the plasma
+   * pulses, the magnet's ring spins — each driven by the tick, so the juice
+   * needs no clock of its own. A slot returning to a still form from an
+   * animated one is reset. */
   #animateSlot(slot: THREE.Group, kind: ThemedKind, tick: number): void {
+    tumble(slot, tick);
     switch (kind) {
       case "ball_faster":
       case "fireball": {

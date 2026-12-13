@@ -269,6 +269,21 @@ describe("Replay", () => {
     expect(playback?.ghostIndex).toBe(0);
   });
 
+  it("carries the tick of the frame the cursor sits on", () => {
+    const replay = new Replay();
+    recordRally(replay, REPLAY_TICKS);
+    replay.fire(score);
+    // At the start the cursor sits on the first recorded frame, and the frame
+    // says which tick it is.
+    expect(replay.playback()?.tick).toBe(0);
+    // Halfway through, the tick has moved on within the window — the echoes'
+    // tumble turns by it.
+    replay.update(REPLAY_SECONDS / 2);
+    const moved = replay.playback()?.tick;
+    expect(moved).toBeGreaterThan(0);
+    expect(moved).toBeLessThan(REPLAY_TICKS);
+  });
+
   it("notes the bricks the playback breaks, once each", () => {
     const replay = new Replay();
     recordFullRally(replay, REPLAY_TICKS);
